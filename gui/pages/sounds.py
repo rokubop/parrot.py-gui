@@ -16,7 +16,7 @@ from gui.services import library_ops
 from gui.widgets import help_dialog
 from gui import components, keys, theme
 from gui.formatters import duration_text, spoken_duration
-from lib.recordings import get_label_dir
+from lib.recordings import get_label_dir, get_recorded_at
 from lib.print_status import get_quantity_rating, QUANTITIES
 from lib.wav import wav_duration
 from gui import content
@@ -48,6 +48,23 @@ def _card_action(event):
 def _sound_list_keeps(event):
     """Home for its first sound, and letters so typing a name finds it."""
     return event.key() == Qt.Key.Key_Home or event.text().isalnum()
+
+
+def _newest_first(recordings):
+    """By when each take was recorded, the time in its name. The files sort by
+    mic first (mici_12 before mici_19 before mici_1), which scatters a sound
+    recorded on more than one mic. A name without one goes by file date."""
+    def recorded(rec):
+        stamp = get_recorded_at(rec["filename"])
+        if stamp is not None:
+            return stamp.timestamp()
+        try:
+            return os.path.getmtime(rec["wav_path"])
+        except OSError:
+            return 0.0
+    # A take's mics share a time; filename keeps them in a steady order
+    by_name = sorted(recordings, key=lambda rec: rec["filename"])
+    return sorted(by_name, key=recorded, reverse=True)
 
 
 class SoundsPage(QWidget):
@@ -329,7 +346,7 @@ class SoundsPage(QWidget):
             else:
                 self.sound_header.setVisible(True)
                 label = item.data(SOUND_COLUMN, Qt.ItemDataRole.UserRole)
-                recordings = self.app_state.get_recordings_for_label(label)
+                recordings = _newest_first(self.app_state.get_recordings_for_label(label))
                 self._sound_header_update(label, recordings)
                 if not recordings:
                     message.setVisible(False)
