@@ -52,7 +52,12 @@ class MicStream(QThread):
         except Exception as exc:
             self.failed.emit(str(exc.args[0] if exc.args else exc).split(": ")[-1])
             return
-        stream.start()
+        try:
+            stream.start()
+        except Exception as exc:
+            stream.close()
+            self.failed.emit(str(exc.args[0] if exc.args else exc).split(": ")[-1])
+            return
         try:
             while not self._stop:
                 self.msleep(20)

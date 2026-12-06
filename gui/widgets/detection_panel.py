@@ -305,7 +305,10 @@ class DetectionPanel(QGroupBox):
         worker.start()
 
     def apply(self):
+        """Starts a pass, or says why not. A refusal ends as a failed pass
+        would, so a host waiting to leave on one stays instead."""
         if not self.wav_path:
+            self.finished.emit(False)
             return
         if self.worker or self.host_busy():
             # Something is still writing; retry once it's free so the latest
@@ -315,6 +318,7 @@ class DetectionPanel(QGroupBox):
         params = self._current_params()
         if params == self._last_applied:
             self.status.emit("No change to apply.")
+            self.finished.emit(False)
             return  # nothing changed since the last detect - skip the slow work
         if (self._on_disk and params[0] == self._on_disk[0]
                 and not self._auto_settled and not self._only_strategy_changed()
@@ -322,6 +326,7 @@ class DetectionPanel(QGroupBox):
             # A Type change pins the slider too, and it is not a threshold
             # detection found, just where the slider was parked.
             self.status.emit("Set a threshold first: detection hasn't settled on one for this take.")
+            self.finished.emit(False)
             return
         self._last_applied = params
         min_dbfs, duration_type, strategy = params

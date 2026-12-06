@@ -65,8 +65,12 @@ class AudioWorker(QThread):
         self.srt_path = ""
 
     def run(self):
-        self.wav_path, self.srt_path = create_recording_paths(
-            self.label, self.mic_index, self.time_string)
+        try:
+            self.wav_path, self.srt_path = create_recording_paths(
+                self.label, self.mic_index, self.time_string)
+        except OSError as exc:
+            self.failed.emit(f"Couldn't create the recording ({exc.strerror or exc}).")
+            return
 
         ms_per_frame = MS_PER_FRAME
         detection_labels = [DetectionLabel(self.label, 0, 0, "", 0, 0, 0, 0, 0)]

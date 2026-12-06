@@ -112,7 +112,8 @@ def rename_sound(old, new):
     if new_label == old:
         return old
     # A case-only rename finds itself on Windows and macOS
-    if sound_exists(new_label) and new_label.lower() != old.lower():
+    if sound_exists(new_label) and not os.path.samefile(get_label_dir(old),
+                                                        get_label_dir(new_label)):
         raise LibraryOpError(f"A sound called '{new_label}' already exists.")
     os.rename(get_label_dir(old), get_label_dir(new_label))
     _relabel_sound(old, new_label)
@@ -302,7 +303,7 @@ def rename_recording(wav_path, new_base):
     if new_base == old_base:
         return wav_path
     new_wav = os.path.join(source_dir(label), new_base + ".wav")
-    if os.path.exists(new_wav) and new_base.lower() != old_base.lower():
+    if os.path.exists(new_wav) and not os.path.samefile(wav_path, new_wav):
         raise LibraryOpError(f"A recording called '{new_base}' already exists.")
     for f in recording_sibling_files(wav_path):
         directory = os.path.dirname(f)

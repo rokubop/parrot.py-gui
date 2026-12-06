@@ -272,6 +272,8 @@ class MainWindow(QMainWindow):
             # Edits are on disk from the moment they're made; Save only keeps them.
             if self.edit_view is not None and self.edit_view.history.is_dirty():
                 self.edit_view.history.revert_to_baseline()
+            if self.recording_view is not None:
+                self.recording_view.shutdown()
             event.accept()
         else:
             event.ignore()

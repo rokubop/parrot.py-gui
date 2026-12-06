@@ -97,6 +97,11 @@ class RecordingView(QWidget):
         self._extras_failed = []        # why extra mics in this segment didn't open
         self._extra_takes = {}          # mic index -> {"wav": ..., "srt": ...}
         self._extra_seg_workers = []    # AppendWorkers stitching extra takes
+        # Extra mics' appends wait for the main mic's undo checkpoint, and
+        # review waits for them: they rewrite files of the same take.
+        self._extra_appends = []
+        self._main_settled = False
+        self._awaiting_extras = False
         self._retiring = []             # stopped workers still finishing
         self._pending_action = None     # 'pause' | 'done' while a segment stops
         self._exit_after_apply = False  # leaving, once the re-detect we asked for lands
@@ -127,6 +132,7 @@ class RecordingView(QWidget):
         self._learning_level = False
         # The open mics for this visit; see _sync_mic.
         self._mic = None
+        self._mic_failed = False
         self._extra_mics = {}           # device -> MicStream, opened with the main one
         self._meter_shown = None
         self._meter_timer = QTimer(self)
@@ -532,6 +538,7 @@ class RecordingView(QWidget):
         if self._mic is not None and self._mic.device_index == device:
             return
         self._close_main_mic()
+        self._mic_failed = False
         self._mic = MicStream(device)
         self._mic.failed.connect(self._on_mic_failed)
         self._mic.start()
@@ -564,9 +571,14 @@ class RecordingView(QWidget):
         that fails too."""
         self._meter_timer.stop()
         self.meter_value.setText(f"Couldn't open mic ({reason})")
+        self._mic_failed = True
+        if self._state == "idle":
+            self.record_btn.setEnabled(True)
+            self.record_btn.setToolTip("")
 
     def _mic_ready(self):
-        return self._mic is not None and self._mic.delivering
+        """Record's gate. Open after a failure too, or nothing could say why."""
+        return self._mic_failed or (self._mic is not None and self._mic.delivering)
 
     def _on_meter_tick(self):
         if self._mic is None or not self._mic.delivering:
@@ -629,6 +641,8 @@ class RecordingView(QWidget):
         self._exit_after_apply = False
         self._session_mics = None
         self._extra_takes = {}
+        self._extra_appends = []
+        self._awaiting_extras = False
         self.refresh_mics()
         if take:
             self.history.bind(take)
@@ -935,6 +949,8 @@ class RecordingView(QWidget):
                                   source=self._shared_mic(mic))
         self._extras_discarded = False
         self._extras_failed = []
+        self._extra_appends = []
+        self._main_settled = False
         self._was_detected = False
         self._peak_dbfs = None
         self.worker.frame_recorded.connect(self.waveform.append_live_data)
@@ -1067,6 +1083,7 @@ class RecordingView(QWidget):
         # wav. Binding the take to a path that is not there takes the editor
         # down with it. Reachable now that a take waits for the mic.
         if not os.path.isfile(seg_wav):
+            self._settle_main()
             self._on_empty_segment()
             return
         if self._take_wav is None:
@@ -1075,6 +1092,7 @@ class RecordingView(QWidget):
             self._take_srt = seg_srt
             self.history.bind(seg_wav)
             self.app_state.recordings_changed.emit()
+            self._settle_main()
             self._after_segment()
         else:
             # Append this segment onto the existing take, then re-detect.
@@ -1087,6 +1105,15 @@ class RecordingView(QWidget):
             self._seg_worker.failed.connect(
                 lambda msg, src=seg_wav, srt=seg_srt: self._on_append_failed(msg, src, srt))
             self._seg_worker.start()
+            self._settle_main()
+
+    def _settle_main(self):
+        """The main mic's segment is in, and checkpointed if it joins a take:
+        the extras may rewrite their files now."""
+        self._main_settled = True
+        appends, self._extra_appends = self._extra_appends, []
+        for seg in appends:
+            seg.start()
 
     def _on_primary_failed(self, message):
         """The mic would not open, so nothing was recorded. Back to where we
@@ -1119,6 +1146,7 @@ class RecordingView(QWidget):
             self._extra_workers.remove(worker)
         worker.wait()
         worker.deleteLater()
+        self._extras_done()
         if self._extras_discarded:
             return
         self._extras_failed.append(message)
@@ -1152,6 +1180,10 @@ class RecordingView(QWidget):
             self._extra_workers.remove(worker)
         worker.wait()
         worker.deleteLater()
+        self._take_extra_segment(mic, seg_wav, seg_srt)
+        self._extras_done()
+
+    def _take_extra_segment(self, mic, seg_wav, seg_srt):
         if not os.path.isfile(seg_wav):
             return
         if self._extras_discarded:
@@ -1172,7 +1204,10 @@ class RecordingView(QWidget):
                 self._on_extra_appended(s, m, src, srt))
         # on failure the segment stays as its own recording, same as primary
         seg.failed.connect(lambda _msg, s=seg: self._finish_extra_seg_worker(s))
-        seg.start()
+        if self._main_settled:
+            seg.start()
+        else:
+            self._extra_appends.append(seg)
 
     def _on_extra_appended(self, seg, mic, source_wav, srt_path):
         self._finish_extra_seg_worker(seg)
@@ -1189,6 +1224,13 @@ class RecordingView(QWidget):
             self._extra_seg_workers.remove(seg)
         seg.wait()
         seg.deleteLater()
+        self._extras_done()
+
+    def _extras_done(self):
+        """Review once the last extra mic is in, if it was waiting on them."""
+        if self._awaiting_extras and not (self._extra_workers or self._extra_seg_workers):
+            self._awaiting_extras = False
+            self._after_segment()
 
     def _finish_seg_worker(self):
         """Tear down a finished Append/Trim thread safely - the worker emits its
@@ -1222,6 +1264,9 @@ class RecordingView(QWidget):
         self._after_segment()
 
     def _after_segment(self):
+        if self._extra_workers or self._extra_seg_workers:
+            self._awaiting_extras = True
+            return
         action, self._pending_action = self._pending_action, None
         self.record_btn.setEnabled(True)
         self.finish_btn.setEnabled(True)
@@ -1387,6 +1432,13 @@ class RecordingView(QWidget):
         self._close_mic()
         if changed:
             self.app_state.recordings_changed.emit()
+
+    def shutdown(self):
+        """Quitting: the recorder writes its srt, and every thread ends
+        before the process does."""
+        self.stop_worker()
+        for w in list(self._retiring):
+            w.wait()
 
     def _retire(self, worker):
         """Drop a worker that may outlast its wait: a long take can take more
