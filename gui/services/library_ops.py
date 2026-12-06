@@ -51,7 +51,7 @@ def _os_errors(op):
 
 _INVALID_NAME_TEXT = {
     InvalidLabel.EMPTY: "Please enter a {kind}.",
-    InvalidLabel.ILLEGAL_CHARACTER: "A {kind} can't contain any of: < > : \" / \\ | ? *",
+    InvalidLabel.ILLEGAL_CHARACTER: "A {kind} can't contain any of: < > : \" / \\ | ? * =",
     InvalidLabel.STARTS_WITH_DOT: "A {kind} can't start with a dot.",
 }
 

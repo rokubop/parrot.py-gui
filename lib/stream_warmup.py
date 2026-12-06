@@ -23,7 +23,7 @@ SECONDS = 0.25
 
 
 class StreamWarmup:
-    """Per-stream gate. `hold(frame)` is True while the frame should be dropped.
+    """Per-stream gate. `hold()` is True while the frame should be dropped.
 
     One per open stream. `restart()` after any `stream.stop()`/`start()` pair,
     which renegotiates the link again.

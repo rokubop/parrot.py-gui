@@ -60,8 +60,9 @@ class InvalidLabel(Exception):
         super().__init__(reason)
         self.reason = reason
 
-# Path separators and what Windows forbids, so a label is always one folder
-_ILLEGAL_LABEL_CHARACTERS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+# Path separators and what Windows forbids, so a label is always one folder.
+# And "=": thresholds files are label_key=value lines
+_ILLEGAL_LABEL_CHARACTERS = re.compile(r'[<>:"/\\|?*=\x00-\x1f]')
 
 def clean_label(name: str) -> str:
     """A new label, trimmed e.g. "  pop " -> "pop". Raises InvalidLabel. No leading

@@ -281,19 +281,28 @@ class TrimWorker(QThread):
             if i1 > i0:
                 keep[i0:i1] = False
         trimmed = arr[keep]
-
-        out = wave.open(wav_path, "wb")
-        out.setnchannels(nch)
-        out.setsampwidth(sw)
-        out.setframerate(fr)
-        out.writeframes(trimmed.tobytes())
-        out.close()
+        _write_wav(wav_path, nch, sw, fr, trimmed.tobytes())
 
         # Measured off the mask, not the requested range: what was asked for is
         # clamped to the clip and rounded to whole frames.
         kept = int(keep.sum())
         removed = (total - kept) / fr if fr else 0.0
         return removed, (kept / fr if fr else 0.0)
+
+
+def _write_wav(path, nch, sw, fr, data):
+    """All or nothing: a write that fails part way (a full disk) leaves the
+    take as it was, so a failure that says nothing changed is true."""
+    temp = path + ".tmp"
+    out = wave.open(temp, "wb")
+    try:
+        out.setnchannels(nch)
+        out.setsampwidth(sw)
+        out.setframerate(fr)
+        out.writeframes(data)
+    finally:
+        out.close()
+    os.replace(temp, path)
 
 
 class AppendWorker(QThread):
@@ -329,12 +338,7 @@ class AppendWorker(QThread):
             s = np.interp(np.linspace(0, len(s), n_out, endpoint=False),
                           np.arange(len(s)), s.astype(np.float32)).astype(np.int16)
         combined = np.concatenate([t, s])
-        out = wave.open(self.target_wav, "wb")
-        out.setnchannels(t_nch)
-        out.setsampwidth(t_sw)
-        out.setframerate(t_fr)
-        out.writeframes(combined.tobytes())
-        out.close()
+        _write_wav(self.target_wav, t_nch, t_sw, t_fr, combined.tobytes())
 
     @staticmethod
     def _read(path):

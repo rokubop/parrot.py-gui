@@ -530,8 +530,8 @@ class RecordingView(QWidget):
         mics too, or they would start a warm-up later than the main one and
         every cut would land in the wrong place on them. Reopens only for
         another mic, which is only possible before the first take."""
-        if not self.isVisible():
-            return
+        if not self.isVisible() or self.worker is not None:
+            return      # recording: a mic that failed is the recorder's to open
         device, extras = (self._session_mics if self._session_mics is not None
                           else audio_devices.recording_mics())
         for d in [d for d in self._extra_mics if d not in extras]:
