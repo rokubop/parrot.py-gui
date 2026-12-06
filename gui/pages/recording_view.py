@@ -138,8 +138,8 @@ class RecordingView(QWidget):
         # The open mics for this visit; see _sync_mic.
         self._mic = None
         self._mic_failed = False
-        self._extra_mics = {}
-        self._extras_opened_at = 0.0           # device -> MicStream, opened with the main one
+        self._extra_mics = {}           # device -> MicStream, opened with the main one
+        self._extras_opened_at = 0.0
         self._meter_shown = None
         self._meter_timer = QTimer(self)
         self._meter_timer.setInterval(METER_TICK_MS)
