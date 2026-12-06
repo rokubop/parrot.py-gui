@@ -258,6 +258,8 @@ class MainWindow(QMainWindow):
             return
         losses = self.at_risk()
         if not losses:
+            if self.recording_view is not None:
+                self.recording_view.shutdown()   # mics and retiring threads
             event.accept()
             return
         box = QMessageBox(self)

@@ -577,13 +577,19 @@ class RecordingView(QWidget):
             self.record_btn.setToolTip("")
 
     def _mic_ready(self):
-        """Record's gate. Open after a failure too, or nothing could say why."""
-        return self._mic_failed or (self._mic is not None and self._mic.delivering)
+        """Record's gate: every mic delivering, or the take would start later
+        on a slow one. Open after a failure too, or nothing could say why."""
+        if self._mic_failed:
+            return True
+        return (self._mic is not None and self._mic.delivering
+                and all(m.delivering or not m.isRunning()
+                        for m in self._extra_mics.values()))
 
     def _on_meter_tick(self):
         if self._mic is None or not self._mic.delivering:
             return
-        if self._state == "idle" and not self.record_btn.isEnabled():
+        if (self._state == "idle" and not self.record_btn.isEnabled()
+                and self._mic_ready()):
             self.record_btn.setEnabled(True)
             self.record_btn.setToolTip("")
         peak = self._mic.take_peak()
@@ -1162,6 +1168,15 @@ class RecordingView(QWidget):
         action, self._pending_action = self._pending_action, None
         self.record_btn.setEnabled(True)
         self.finish_btn.setEnabled(True)
+        # An extra mic may have caught something; with no main take it
+        # belongs to nothing, and the next take would stitch onto it.
+        self._extras_discarded = True
+        for take in self._extra_takes.values():
+            try:
+                library_ops.delete_recording(take["wav"])
+            except library_ops.LibraryOpError:
+                pass
+        self._extra_takes = {}
         if action == "done":
             self._leave()
             return
@@ -1402,6 +1417,7 @@ class RecordingView(QWidget):
         self.stop_worker()
         self.stop_playback()
         self.history.clear()
+        self.detection.clear()   # or a discarded threshold still counts at Quit
         self.done.emit(self._label or "")
 
     def stop_worker(self):
