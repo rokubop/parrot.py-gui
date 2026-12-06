@@ -210,7 +210,7 @@ class RecordingCard(QFrame):
         # departs from the configured default.
         strat = info.get("strategy")
         if strat and strat != strategies.CURRENT_DETECTION_STRATEGY:
-            parts.append(strategies.label_for_strategy(strat))
+            parts.append(strat)   # by its code name, as the Strategy box shows it
         return "   ·   ".join(parts)
 
     # ---- selection / graph display ------------------------------------

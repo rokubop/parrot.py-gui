@@ -299,7 +299,7 @@ class AppendWorker(QThread):
     combined clip. Used to extend an existing recording with a fresh take.
     Not destructive to data - it grows the target."""
     finished_ok = pyqtSignal(str)   # srt path of the (longer) target
-    failed = pyqtSignal(str)
+    failed = pyqtSignal(str, bool)  # message, target already grown
 
     def __init__(self, target_wav, source_wav, label, parent=None):
         super().__init__(parent)
@@ -308,11 +308,13 @@ class AppendWorker(QThread):
         self.label = label
 
     def run(self):
+        grown = False
         try:
             self._concat()
+            grown = True
             self.finished_ok.emit(redetect(self.target_wav, self.label))
         except Exception as exc:
-            self.failed.emit(str(exc))
+            self.failed.emit(str(exc), grown)
 
     def _concat(self):
         t_nch, t_sw, t_fr, t = self._read(self.target_wav)

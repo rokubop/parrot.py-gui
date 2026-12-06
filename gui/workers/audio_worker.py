@@ -177,7 +177,10 @@ class AudioWorker(QThread):
             if not os.path.exists(self.wav_path):
                 # Nothing recorded: the recorder drops the wav but still writes
                 # its srt and thresholds, which would be orphans
-                delete_recording(self.wav_path)
+                try:
+                    delete_recording(self.wav_path)
+                except OSError:
+                    pass
             self._write_metadata(mic_name)
             self.recording_finished.emit(self.wav_path, self.srt_path)
 

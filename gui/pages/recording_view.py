@@ -59,6 +59,9 @@ LEARNING_HINT = "Learning your level, keep going."
 # How fast the meter falls back after a peak, per tick, so a pop is readable.
 METER_FALL_DB = 3.0
 METER_TICK_MS = 50
+# How long Record waits on an extra mic that is open but silent. Bluetooth
+# takes up to 3 s to wake.
+EXTRA_MIC_WAIT_S = 5.0
 
 
 def _quality_from_snr(snr, ms_recorded):
@@ -133,7 +136,8 @@ class RecordingView(QWidget):
         # The open mics for this visit; see _sync_mic.
         self._mic = None
         self._mic_failed = False
-        self._extra_mics = {}           # device -> MicStream, opened with the main one
+        self._extra_mics = {}
+        self._extras_opened_at = 0.0           # device -> MicStream, opened with the main one
         self._meter_shown = None
         self._meter_timer = QTimer(self)
         self._meter_timer.setInterval(METER_TICK_MS)
@@ -535,6 +539,7 @@ class RecordingView(QWidget):
             if d not in self._extra_mics:
                 self._extra_mics[d] = MicStream(d)
                 self._extra_mics[d].start()
+                self._extras_opened_at = time.monotonic()
         if self._mic is not None and self._mic.device_index == device:
             return
         self._close_main_mic()
@@ -581,8 +586,11 @@ class RecordingView(QWidget):
         on a slow one. Open after a failure too, or nothing could say why."""
         if self._mic_failed:
             return True
+        # Not forever: an extra that opens but never delivers would grey out
+        # Record with the main mic working.
+        patient = time.monotonic() - self._extras_opened_at < EXTRA_MIC_WAIT_S
         return (self._mic is not None and self._mic.delivering
-                and all(m.delivering or not m.isRunning()
+                and all(m.delivering or not m.isRunning() or not patient
                         for m in self._extra_mics.values()))
 
     def _on_meter_tick(self):
@@ -1061,8 +1069,8 @@ class RecordingView(QWidget):
         self.hint.setText("Take deleted - record again when you're ready.")
 
     def _stop_segment(self, action):
-        if not self.worker:
-            return
+        if not self.worker or self._pending_action == "done":
+            return      # leaving already; a Space now would strand the leave
         # Stopping mid-wait is a cancel: no frame ever arrived, so the worker
         # deletes its own empty wav and there is nothing left to say.
         self._stop_wait_timers()
@@ -1109,7 +1117,7 @@ class RecordingView(QWidget):
             self._seg_worker.finished_ok.connect(
                 lambda srt, src=seg_wav: self._on_appended(src, srt))
             self._seg_worker.failed.connect(
-                lambda msg, src=seg_wav, srt=seg_srt: self._on_append_failed(msg, src, srt))
+                lambda msg, grown, src=seg_wav: self._on_append_failed(msg, grown, src))
             self._seg_worker.start()
             self._settle_main()
 
@@ -1218,7 +1226,8 @@ class RecordingView(QWidget):
             lambda srt, s=seg, m=mic, src=seg_wav:
                 self._on_extra_appended(s, m, src, srt))
         # on failure the segment stays as its own recording, same as primary
-        seg.failed.connect(lambda _msg, s=seg: self._finish_extra_seg_worker(s))
+        seg.failed.connect(lambda _msg, grown, s=seg, src=seg_wav:
+                           self._on_extra_append_failed(s, grown, src))
         if self._main_settled:
             seg.start()
         else:
@@ -1233,6 +1242,14 @@ class RecordingView(QWidget):
         if mic in self._extra_takes:
             self._extra_takes[mic]["srt"] = srt_path
         self.app_state.recordings_changed.emit()
+
+    def _on_extra_append_failed(self, seg, grown, source_wav):
+        if grown:   # in the take already, as for the main mic
+            try:
+                library_ops.delete_recording(source_wav)
+            except library_ops.LibraryOpError:
+                pass
+        self._finish_extra_seg_worker(seg)
 
     def _finish_extra_seg_worker(self, seg):
         if seg in self._extra_seg_workers:
@@ -1267,15 +1284,21 @@ class RecordingView(QWidget):
         self.app_state.recordings_changed.emit()
         self._after_segment()
 
-    def _on_append_failed(self, msg, source_wav, source_srt):
+    def _on_append_failed(self, msg, grown, source_wav):
         self._finish_seg_worker()
-        # The append didn't happen - drop its checkpoint.
-        self.history.discard_last_checkpoint()
-        # Keep what we had; the stray segment stays as its own clip.
+        if grown:
+            # The audio is in the take; only re-detection failed. Ctrl+Z
+            # still undoes the resume, and the segment is a duplicate now.
+            try:
+                library_ops.delete_recording(source_wav)
+            except library_ops.LibraryOpError:
+                pass
+            note = "The audio was added, but its detection may be out of date."
+        else:
+            self.history.discard_last_checkpoint()
+            note = "The last segment was kept as a separate recording."
         self.app_state.recordings_changed.emit()
-        QMessageBox.warning(self, "Couldn't stitch the take",
-                            f"{msg}\nThe last segment was kept as a separate "
-                            f"recording.")
+        QMessageBox.warning(self, "Couldn't stitch the take", f"{msg}\n{note}")
         self._after_segment()
 
     def _after_segment(self):
