@@ -551,6 +551,9 @@ class RecordingView(QWidget):
         self._meter_shown = None
         self.meter_value.setText("Waiting for mic…")
         self._meter_timer.start()
+        if self._state == "idle":   # another mic: the gate closes until it delivers
+            self.record_btn.setEnabled(False)
+            self.record_btn.setToolTip("Waiting for the mic")
 
     def _close_mic(self):
         """Before a rescan, on leaving, on quit. Never under a recording: the
@@ -898,7 +901,9 @@ class RecordingView(QWidget):
 
     def _busy(self):
         """A cut, a stitch or a re-detect is still rewriting the take."""
-        return bool(self._seg_worker or self._extra_seg_workers) \
+        # Extras still finalizing after the main mic is in count too
+        return bool(self._seg_worker or self._extra_seg_workers
+                    or (self.worker is None and self._extra_workers)) \
             or self.editor.is_busy() or self.detection.is_busy()
 
     def _on_primary(self):
@@ -1469,6 +1474,7 @@ class RecordingView(QWidget):
 
     def _leave(self):
         self._exit_after_apply = False
+        self._after_hint = ""
         self.stop_worker()
         self.stop_playback()
         self.history.clear()
@@ -1498,6 +1504,12 @@ class RecordingView(QWidget):
                 pass
             w.request_stop()
             w.wait(2000)
+            # Its handler is gone, so the discard it would have done is here
+            if self._extras_discarded and w.isFinished() and os.path.isfile(w.wav_path):
+                try:
+                    library_ops.delete_recording(w.wav_path)
+                except library_ops.LibraryOpError:
+                    pass
             self._retire(w)
         self._extra_workers = []
         self._close_mic()
