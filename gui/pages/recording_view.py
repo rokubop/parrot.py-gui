@@ -125,8 +125,9 @@ class RecordingView(QWidget):
         self._live_threshold = None
         # Automatic, and no line settled yet: the bars so far are a guess.
         self._learning_level = False
-        # The one open mic for this visit; see _sync_mic.
+        # The open mics for this visit; see _sync_mic.
         self._mic = None
+        self._extra_mics = {}           # device -> MicStream, opened with the main one
         self._meter_shown = None
         self._meter_timer = QTimer(self)
         self._meter_timer.setInterval(METER_TICK_MS)
@@ -512,17 +513,25 @@ class RecordingView(QWidget):
     # ---- the one open mic ------------------------------------------------
 
     def _sync_mic(self):
-        """Open the main mic once per visit and keep it open: the meter reads
-        it, and every segment records from it, so a Bluetooth link pays its
-        wake-up on arrival instead of at each Record and Resume. Reopens only
-        for another mic, which is only possible before the first take."""
+        """Open the mics once per visit and keep them open: the meter reads
+        the main one, and every segment records from them, so a Bluetooth link
+        pays its wake-up on arrival instead of at each Record and Resume. Extra
+        mics too, or they would start a warm-up later than the main one and
+        every cut would land in the wrong place on them. Reopens only for
+        another mic, which is only possible before the first take."""
         if not self.isVisible():
             return
-        device = (self._session_mics[0] if self._session_mics is not None
-                  else audio_devices.input_index)
+        device, extras = (self._session_mics if self._session_mics is not None
+                          else audio_devices.recording_mics())
+        for d in [d for d in self._extra_mics if d not in extras]:
+            self._stop_mic(self._extra_mics.pop(d))
+        for d in extras:
+            if d not in self._extra_mics:
+                self._extra_mics[d] = MicStream(d)
+                self._extra_mics[d].start()
         if self._mic is not None and self._mic.device_index == device:
             return
-        self._close_mic()
+        self._close_main_mic()
         self._mic = MicStream(device)
         self._mic.failed.connect(self._on_mic_failed)
         self._mic.start()
@@ -533,13 +542,22 @@ class RecordingView(QWidget):
     def _close_mic(self):
         """Before a rescan, on leaving, on quit. Never under a recording: the
         callers stop the workers first."""
+        self._close_main_mic()
+        for mic in self._extra_mics.values():
+            self._stop_mic(mic)
+        self._extra_mics = {}
+
+    def _close_main_mic(self):
         self._meter_timer.stop()
         mic, self._mic = self._mic, None
         if mic is not None:
-            mic.request_stop()
-            mic.wait(3000)
-            mic.deleteLater()
+            self._stop_mic(mic)
         self.meter_bar.set_level(None)
+
+    def _stop_mic(self, mic):
+        mic.request_stop()
+        mic.wait(3000)
+        self._retire(mic)
 
     def _on_mic_failed(self, reason):
         """Left closed: the recorder opens its own at Record and says why if
@@ -573,10 +591,16 @@ class RecordingView(QWidget):
     def _shared_mic(self, device):
         """The open mic, if it is this one and running, for a recorder to
         attach to. Otherwise closed, so the recorder can open its own."""
-        mic = self._mic
-        if mic is not None and mic.device_index == device and mic.isRunning():
+        if self._mic is not None and self._mic.device_index == device:
+            if self._mic.isRunning():
+                return self._mic
+            self._close_main_mic()
+            return None
+        mic = self._extra_mics.get(device)
+        if mic is not None and mic.isRunning():
             return mic
-        self._close_mic()
+        if mic is not None:
+            self._stop_mic(self._extra_mics.pop(device))
         return None
 
     def showEvent(self, event):
@@ -815,6 +839,7 @@ class RecordingView(QWidget):
         resume appends onto the right one."""
         self.app_state.recordings_changed.emit()
         self._take_srt = self._srt_for(self._take_wav)
+        self._show_take_summary()
 
     def keybinding_hint(self):
         if self._state == "recording":
@@ -844,8 +869,8 @@ class RecordingView(QWidget):
 
     def _busy(self):
         """A cut, a stitch or a re-detect is still rewriting the take."""
-        return bool(self._seg_worker) or self.editor.is_busy() \
-            or self.detection.is_busy()
+        return bool(self._seg_worker or self._extra_seg_workers) \
+            or self.editor.is_busy() or self.detection.is_busy()
 
     def _on_primary(self):
         if self._busy():
@@ -904,7 +929,7 @@ class RecordingView(QWidget):
         self._learning_level = min_dbfs is None
 
         # one timestamp for all mics: their files read as one take
-        time_string = str(int(time.time()))
+        time_string = self._free_time_string(label, [mic, *extras])
         self.worker = AudioWorker(label, mic, strategy, time_string, min_dbfs,
                                   duration_type=duration_type,
                                   source=self._shared_mic(mic))
@@ -924,7 +949,8 @@ class RecordingView(QWidget):
         # extra mics record headless; the primary drives the live view
         for extra in extras:
             w = AudioWorker(label, extra, strategy, time_string, min_dbfs,
-                            duration_type=duration_type)
+                            duration_type=duration_type,
+                            source=self._shared_mic(extra))
             w.recording_finished.connect(
                 lambda wav, srt, m=extra, wk=w:
                     self._on_extra_segment_finished(m, wk, wav, srt))
@@ -943,6 +969,15 @@ class RecordingView(QWidget):
         self.hint.setText("")
         self._mic_words_timer.start(self.MIC_WORDS_MS)
         self._mic_slow_timer.start(self.MIC_SLOW_MS)
+
+    def _free_time_string(self, label, mics):
+        """Now, or later if a file already has it. A Resume within the second
+        the take began would otherwise reopen the take itself and empty it."""
+        t = int(time.time())
+        while any(os.path.exists(os.path.join(library_ops.source_dir(label),
+                                              f"mici_{m}__{t}.wav")) for m in mics):
+            t += 1
+        return str(t)
 
     def _take_threshold(self):
         """``(min_dbfs, duration_type)`` set on the take being resumed, or
@@ -1012,8 +1047,10 @@ class RecordingView(QWidget):
         self._wait_tier = 0
         self.waveform.clear_message()
         self._pending_action = action
+        had_focus = self._focus_inside()   # disabling a focused button moves it too
         self.record_btn.setEnabled(False)
         self.finish_btn.setEnabled(False)
+        self._keep_focus(had_focus)
         self.hint.setText("Finalizing…")
         self.worker.request_stop()
         for w in self._extra_workers:
@@ -1101,9 +1138,11 @@ class RecordingView(QWidget):
             self._leave()
             return
         # Back to idle with no take, so the name is editable again. Starting a
-        # segment locks it, and only _reset ever unlocked it.
+        # segment locks it, and only _reset ever unlocked it. The mics too.
         self.name_input.setEnabled(self._new_mode)
+        self._session_mics = None
         self._set_state("idle")
+        self.refresh_mics()
         self.hint.setText("Nothing recorded, the mic had not started yet.")
 
     # ---- extra-mic takes (headless mirrors of the primary flow) ---------
@@ -1258,8 +1297,20 @@ class RecordingView(QWidget):
     def _on_back(self):
         if self._busy():
             return      # don't leave while the take is being rewritten
+        if self._state == "recording":
+            # As Finish: a resumed segment is stitched on before leaving.
+            # Dropping the worker would leave it a recording of its own.
+            self._stop_segment("done")
+            return
         if self._settle_pending():
             self._leave()
+
+    def request_leave(self):
+        """Back, from the toolbar's tabs. True if it left or will once the
+        take is stitched or the pass lands; False if it stayed."""
+        self._on_back()
+        return (not self.isVisible() or self._exit_after_apply
+                or self._pending_action == "done")
 
     def _settle_pending(self):
         """Ask about a threshold that was dialled in but never applied.

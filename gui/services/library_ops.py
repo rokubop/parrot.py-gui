@@ -19,6 +19,7 @@ A model:
     data/models/<name>.pkl_<i>-weights.pth.tar
     data/models/<name>.pkl_<i>-BEST-weights.pth.tar
 """
+import functools
 import json
 import os
 import sys
@@ -32,6 +33,18 @@ from lib.recordings import get_label_dir, relabel_segment_files, InvalidLabel
 
 class LibraryOpError(Exception):
     """A user-facing problem performing a library operation."""
+
+
+def _os_errors(op):
+    """An OSError as a LibraryOpError, e.g. a file Windows has locked. Callers
+    catch only LibraryOpError, and an exception escaping a Qt slot aborts."""
+    @functools.wraps(op)
+    def run(*args, **kwargs):
+        try:
+            return op(*args, **kwargs)
+        except OSError as exc:
+            raise LibraryOpError(f"{exc.strerror or exc}: {exc.filename or ''}".rstrip(": ")) from exc
+    return run
 
 
 _INVALID_NAME_TEXT = {
@@ -80,6 +93,7 @@ def recording_label(wav_path):
 
 # ---- sound (label) operations -----------------------------------------
 
+@_os_errors
 def create_sound(name):
     """Create an empty sound label (source/ + segments/). Returns the label."""
     label = sanitize_name(name, kind="sound name")
@@ -89,6 +103,7 @@ def create_sound(name):
         raise LibraryOpError(f"A sound called '{label}' already exists.") from None
 
 
+@_os_errors
 def rename_sound(old, new):
     """Rename a sound label directory. Returns the new label."""
     new_label = sanitize_name(new, kind="sound name")
@@ -96,13 +111,15 @@ def rename_sound(old, new):
         raise LibraryOpError(f"Sound '{old}' no longer exists.")
     if new_label == old:
         return old
-    if sound_exists(new_label):
+    # A case-only rename finds itself on Windows and macOS
+    if sound_exists(new_label) and new_label.lower() != old.lower():
         raise LibraryOpError(f"A sound called '{new_label}' already exists.")
     os.rename(get_label_dir(old), get_label_dir(new_label))
     _relabel_sound(old, new_label)
     return new_label
 
 
+@_os_errors
 def clone_sound(src, new):
     """Copy a sound label (all recordings + segments) to a new label."""
     new_label = sanitize_name(new, kind="sound name")
@@ -121,6 +138,7 @@ def _relabel_sound(old, new_label):
         relabel_segment_files([os.path.join(seg, f) for f in os.listdir(seg)], old, new_label)
 
 
+@_os_errors
 def delete_sound(label):
     """Delete a sound label and everything under it. Destructive."""
     if not sound_exists(label):
@@ -267,12 +285,14 @@ def describe_mics(summary):
     return shown
 
 
+@_os_errors
 def delete_recording(wav_path):
     """Delete a recording's wav and all its segment artifacts. Destructive."""
     if not recordings.delete_recording(wav_path):
         raise LibraryOpError("This recording no longer exists.")
 
 
+@_os_errors
 def rename_recording(wav_path, new_base):
     """Rename a recording (wav + every segment sibling) to a new base stem.
     Returns the new wav path."""
@@ -282,7 +302,7 @@ def rename_recording(wav_path, new_base):
     if new_base == old_base:
         return wav_path
     new_wav = os.path.join(source_dir(label), new_base + ".wav")
-    if os.path.exists(new_wav):
+    if os.path.exists(new_wav) and new_base.lower() != old_base.lower():
         raise LibraryOpError(f"A recording called '{new_base}' already exists.")
     for f in recording_sibling_files(wav_path):
         directory = os.path.dirname(f)
@@ -291,6 +311,7 @@ def rename_recording(wav_path, new_base):
     return new_wav
 
 
+@_os_errors
 def move_recording(wav_path, dest_label):
     """Move a recording (wav + segment siblings) into another sound label.
     Returns the new wav path."""

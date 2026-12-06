@@ -2,8 +2,8 @@
 
 ``config/config.py`` ends with ``from data.code.config import *``, so anything
 assigned in ``data/code/config.py`` overrides ``lib/default_config.py``. This
-module manages that file as a set of simple ``KEY = <repr>`` lines so the
-Settings page can persist choices. Values that the app reads only at import
+module sets ``KEY = <repr>`` lines in that file so the Settings page can
+persist choices. Values that the app reads only at import
 time take effect on the next launch - the Settings page says so.
 """
 import os
@@ -12,19 +12,6 @@ import ast
 from config.config import DATA_DIR
 
 USER_CONFIG_PATH = os.path.join(DATA_DIR, "code", "config.py")
-
-# Keys the Settings page is allowed to manage. Anything else already in the file
-# is preserved untouched.
-MANAGED_KEYS = (
-    "INPUT_DEVICE_INDEX",
-    "THRESHOLD_DETECTION",
-    "CURRENT_DETECTION_STRATEGY",
-    "DEFAULT_CLF_FILE",
-    "STARTING_MODE",
-    "MICROPHONE_SEPARATOR",
-    "OUTPUT_DEVICE_INDEX",
-    "EXTRA_INPUT_DEVICE_INDICES",
-)
 
 
 def read_user_config():
@@ -50,37 +37,22 @@ def read_user_config():
 
 
 def write_user_config(updates):
-    """Merge ``updates`` (dict of key -> value) into the user config file,
-    preserving any unmanaged lines. Rewrites managed keys with repr()."""
+    """Set ``updates`` (key -> value) in the user config file as ``KEY = repr``
+    lines. Everything else stays as written, comments included: it is the CLI's
+    config too. Refuses a file that doesn't parse rather than guess at it."""
     os.makedirs(os.path.dirname(USER_CONFIG_PATH), exist_ok=True)
-
-    # Preserve existing non-assignment lines and assignments we don't manage.
-    # A key assigned twice keeps its last line, the one Python ends up with.
-    preserved = []
-    existing = read_user_config()
+    lines = []
     if os.path.isfile(USER_CONFIG_PATH):
         with open(USER_CONFIG_PATH, "r", encoding="utf-8") as f:
-            for line in f:
-                stripped = line.strip()
-                key = stripped.split("=", 1)[0].strip() if "=" in stripped else ""
-                if key and (key in MANAGED_KEYS or key in updates):
-                    continue  # rewritten below
-                if stripped == "" or stripped.startswith("#"):
-                    continue
-                preserved = [(k, l) for k, l in preserved if not key or k != key]
-                preserved.append((key, line.rstrip("\n")))
-
-    merged = dict(existing)
-    merged.update(updates)
-
-    lines = [line for _key, line in preserved]
-    for key in MANAGED_KEYS:
-        if key in merged:
-            lines.append(f"{key} = {merged[key]!r}")
-    # Unmanaged keys a caller sets. The rest are in `preserved` already
-    for key, value in updates.items():
-        if key not in MANAGED_KEYS:
-            lines.append(f"{key} = {value!r}")
-
+            text = f.read()
+        tree = ast.parse(text)
+        # Whole statements, so a value spread over lines goes with its key
+        replaced = set()
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id in updates for t in node.targets):
+                replaced.update(range(node.lineno - 1, node.end_lineno))
+        lines = [line for i, line in enumerate(text.splitlines()) if i not in replaced]
+    lines += [f"{key} = {value!r}" for key, value in updates.items()]
     with open(USER_CONFIG_PATH, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")

@@ -54,6 +54,8 @@ class MainWindow(QMainWindow):
         # Sub-views, built on first use: the record screen opens a mic.
         self.recording_view = None
         self.edit_view = None
+        # A tab clicked from a sub-view, shown once it has left
+        self._pending_nav = None
         self.page_stack.currentChanged.connect(self._on_stack_changed)
 
         toolbar = self.toolbar = QToolBar("Navigation")
@@ -74,7 +76,7 @@ class MainWindow(QMainWindow):
             toolbar.addAction(action)
             # Qt default is NoFocus. TabFocus so a click doesn't leave a ring
             toolbar.widgetForAction(action).setFocusPolicy(Qt.FocusPolicy.TabFocus)
-            action.triggered.connect(lambda _checked, n=name: self._show_page(n))
+            action.triggered.connect(lambda _checked, n=name: self._on_nav(n))
             self.nav_actions[name] = action
         self.nav_actions["Home"].setChecked(True)
 
@@ -155,6 +157,18 @@ class MainWindow(QMainWindow):
     def _show_page(self, name):
         self.page_stack.setCurrentWidget(self.pages[name])
 
+    def _on_nav(self, name):
+        """A tab is another way out of a sub-view, so it asks what Back asks."""
+        view = self.page_stack.currentWidget()
+        if view is None or view not in (self.recording_view, self.edit_view):
+            self._show_page(name)
+            return
+        # Sounds stays the checked tab until the view has actually left.
+        self.nav_actions["Sounds"].setChecked(True)
+        self._pending_nav = name
+        if not view.request_leave():
+            self._pending_nav = None   # cancelled, or busy
+
     # ---- sub-views -----------------------------------------------------
 
     def _get_recording_view(self):
@@ -162,6 +176,7 @@ class MainWindow(QMainWindow):
             from gui.pages.recording_view import RecordingView
             self.recording_view = RecordingView(self.app_state, self)
             self.recording_view.done.connect(self._return_to_sounds)
+            self.recording_view.detection.finished.connect(self._on_leave_pass)
             self._wire_keybindings(self.recording_view)
             self.page_stack.addWidget(self.recording_view)
         return self.recording_view
@@ -171,6 +186,7 @@ class MainWindow(QMainWindow):
             from gui.pages.edit_view import EditRecordingView
             self.edit_view = EditRecordingView(self.app_state, self)
             self.edit_view.done.connect(self._return_to_sounds)
+            self.edit_view.detection.finished.connect(self._on_leave_pass)
             self._wire_keybindings(self.edit_view)
             self.page_stack.addWidget(self.edit_view)
         return self.edit_view
@@ -188,11 +204,19 @@ class MainWindow(QMainWindow):
         view.start_for(wav_path)
         self.page_stack.setCurrentWidget(view)
 
+    def _on_leave_pass(self, ok):
+        """The pass a tab was waiting on failed, so the view stays."""
+        if not ok:
+            self._pending_nav = None
+
     def _return_to_sounds(self, label):
         self.page_stack.setCurrentWidget(self.sounds_page)
         self.nav_actions["Sounds"].setChecked(True)
         if label:
             self.sounds_page._select_label_by_name(label)
+        name, self._pending_nav = self._pending_nav, None
+        if name:
+            self._go_to_page(name)
 
     def _on_stack_changed(self, _index):
         current = self.page_stack.currentWidget()
@@ -223,6 +247,15 @@ class MainWindow(QMainWindow):
         return losses
 
     def closeEvent(self, event):
+        # A worker rewriting a wav can't be stopped part way, and deleting its
+        # running thread aborts the process.
+        writing = [v for v in (self.recording_view, self.edit_view)
+                   if v is not None and v._busy()]
+        if writing:
+            QMessageBox.information(self, "Still writing",
+                                    "A take is still being written. Quit once it's done.")
+            event.ignore()
+            return
         losses = self.at_risk()
         if not losses:
             event.accept()
@@ -236,6 +269,9 @@ class MainWindow(QMainWindow):
         box.setDefaultButton(cancel)
         box.exec()
         if box.clickedButton() is go:
+            # Edits are on disk from the moment they're made; Save only keeps them.
+            if self.edit_view is not None and self.edit_view.history.is_dirty():
+                self.edit_view.history.revert_to_baseline()
             event.accept()
         else:
             event.ignore()

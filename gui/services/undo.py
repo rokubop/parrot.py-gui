@@ -49,20 +49,23 @@ class UndoHistory:
     def _capture(self):
         self._ensure_root()
         snapdir = tempfile.mkdtemp(dir=self._root)
-        manifest = []
+        manifest, missed = [], set()
         for f in self._files():
             name = os.path.basename(f)
             try:
                 shutil.copy2(f, os.path.join(snapdir, name))
                 manifest.append((name, f))   # remember the exact origin path
             except OSError:
-                pass
-        return (snapdir, manifest)
+                missed.add(f)
+        return (snapdir, manifest, missed)
 
     def _restore(self, snap):
-        snapdir, manifest = snap
+        snapdir, manifest, missed = snap
         # Remove whatever's there now, then lay the snapshot back exactly.
+        # A file the snapshot couldn't copy stays: deleting it would lose it.
         for f in self._files():
+            if f in missed:
+                continue
             try:
                 os.remove(f)
             except OSError:

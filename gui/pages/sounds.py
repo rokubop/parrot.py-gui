@@ -554,6 +554,14 @@ class SoundsPage(QWidget):
         return super().eventFilter(obj, event)
 
     def keyPressEvent(self, event):
+        # Letter keys, so Ctrl+R and the like are someone else's
+        if not keys.has_no_modifiers(event) and event.key() in (
+                Qt.Key.Key_E, Qt.Key.Key_N, Qt.Key.Key_S, Qt.Key.Key_D, Qt.Key.Key_R):
+            super().keyPressEvent(event)
+            return
+        if event.key() == Qt.Key.Key_R:
+            self._on_add_recording()   # wanted most when there are no cards yet
+            return
         if not self._cards:
             super().keyPressEvent(event)
             return
@@ -580,8 +588,6 @@ class SoundsPage(QWidget):
         elif key == Qt.Key.Key_D:
             self._toggle_regions()             # the blue bands
             self.view_bar.sync()
-        elif key == Qt.Key.Key_R:
-            self._on_add_recording()           # record a new session for this sound
         else:
             super().keyPressEvent(event)
         # Note: no X/Delete here - deleting a whole recording is deliberate and
@@ -797,6 +803,7 @@ class SoundsPage(QWidget):
                 card.cleanup()
                 self.app_state.delete_recording(card.wav_path)
             except library_ops.LibraryOpError as exc:
+                self.app_state.recordings_changed.emit()   # redraws the card cleanup blanked
                 QMessageBox.warning(self, "Delete failed", str(exc))
 
     def _rename_recording(self, card):

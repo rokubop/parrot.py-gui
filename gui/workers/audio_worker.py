@@ -106,8 +106,18 @@ class AudioWorker(QThread):
                 return
             warmup = StreamWarmup()
 
-        self.recorder = StreamRecorder(stream, self.wav_path, self.srt_path, detection_state)
-        stream.start()
+        try:
+            self.recorder = StreamRecorder(stream, self.wav_path, self.srt_path, detection_state)
+            stream.start()
+        except Exception as exc:
+            # Opened but won't run, e.g. the device went away in between
+            try:
+                stream.close()
+            except Exception:
+                pass
+            delete_recording(self.wav_path)
+            self.failed.emit(f"Couldn't start {mic_name or f'mic {self.mic_index}'} ({exc}).")
+            return
 
         try:
             while not self._stop_requested:
@@ -155,7 +165,11 @@ class AudioWorker(QThread):
         except Exception as e:
             print(f"AudioWorker error: {e}")
         finally:
-            self.recorder.stop()
+            # Whatever happens, recording_finished goes out: the screen waits on it
+            try:
+                self.recorder.stop()
+            except Exception as e:
+                print(f"AudioWorker error: {e}")
             if not os.path.exists(self.wav_path):
                 # Nothing recorded: the recorder drops the wav but still writes
                 # its srt and thresholds, which would be orphans

@@ -223,6 +223,12 @@ class EditRecordingView(QWidget):
                 self.history.commit_baseline()
         self._finish_leaving()
 
+    def request_leave(self):
+        """Back, from the toolbar's tabs. True if it left or will once the
+        pass lands; False if it stayed."""
+        self._on_back()
+        return not self.isVisible() or self._exit_after_apply
+
     def _ask_before_leaving(self, pending, dirty):
         """One dialog, whichever combination is true. Two in a row for one Back
         is worse than a sentence with two clauses in it."""

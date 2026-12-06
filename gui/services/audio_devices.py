@@ -25,9 +25,18 @@ def _device(index, key):
         return None
 
 
+def _system_default(kind):
+    try:
+        return sd.query_devices(kind=kind)["index"]
+    except Exception:
+        return None
+
+
 _saved = user_config.read_user_config()
 
 input_index = INPUT_DEVICE_INDEX
+if not _device(input_index, "max_input_channels"):
+    input_index = _system_default("input")
 try:
     output_index = sd.default.device[1]
 except Exception:
@@ -214,11 +223,9 @@ def rescan():
         return
 
     # A pick whose device is gone falls back to whatever PortAudio now calls
-    # default, rather than to an index that is some other machine's mic.
-    try:
-        fallback_in, fallback_out = sd.default.device
-    except Exception:
-        fallback_in, fallback_out = None, None
+    # default, rather than to an index that is some other machine's mic. Not
+    # sd.default.device: that returns the indices this module last assigned.
+    fallback_in, fallback_out = _system_default("input"), _system_default("output")
 
     resolved_in = _resolve(want_in, "max_input_channels")
     resolved_out = _resolve(want_out, "max_output_channels")

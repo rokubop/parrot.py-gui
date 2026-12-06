@@ -149,7 +149,12 @@ class TestGetRecordingFiles(RecordingsFolder):
         thresholds = self.touch("pop", "segments", "mici_1__17_thresholds.txt")
         self.touch("pop", "source", "mici_1__170.wav")
         self.touch("pop", "segments", "mici_1__170" + current_v_ending)
-        self.assertEqual(recordings.get_recording_files(wav), [wav, manual, srt, thresholds])
+        metadata = self.touch("pop", "segments", "mici_1__17_metadata.json")
+        self.touch("pop", "segments", "mici_1__17_2" + current_v_ending)
+        self.touch("pop", "segments", "mici_1__17_2_metadata.json")
+        self.touch("pop", "segments", "mici_1__17.old" + current_v_ending)
+        self.assertEqual(recordings.get_recording_files(wav),
+                         [wav, manual, srt, metadata, thresholds])
 
     def test_wav_gone(self):
         srt = self.touch("pop", "segments", "mici_1__17" + current_v_ending)

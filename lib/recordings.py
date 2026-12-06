@@ -99,9 +99,13 @@ def create_recording_paths(label: str, mic_index: int, time_string: str) -> Tupl
     os.makedirs(segments_dir, exist_ok=True)
     return os.path.join(source_dir, base + ".wav"), os.path.join(segments_dir, base + current_v_ending)
 
+# What a recording's base is followed by in segments/. Exact, so take_2's files
+# are not take's
+_SEGMENT_FILE_ENDING = re.compile(r"\.v\d+\.srt|\.MANUAL\.srt|_thresholds\.txt|_comparison\.wav|_metadata\.json")
+
 def get_recording_files(wav_path: str) -> List[str]:
-    """A recording's wav and segment files, those that exist. mici_1__170.v3.srt
-    is not mici_1__17's
+    """A recording's wav and segment files, those that exist. Neither
+    mici_1__170.v3.srt nor mici_1__17_2.v3.srt is mici_1__17's
 
     e.g. ".../pop/source/mici_1__17.wav" -> [".../pop/source/mici_1__17.wav",
                                              ".../pop/segments/mici_1__17.v3.srt",
@@ -112,7 +116,7 @@ def get_recording_files(wav_path: str) -> List[str]:
     files = [wav_path] if os.path.isfile(wav_path) else []
     if os.path.isdir(segments_dir):
         files += [os.path.join(segments_dir, filename) for filename in sorted(os.listdir(segments_dir))
-                  if filename.startswith(base) and filename[len(base):len(base) + 1] in (".", "_")]
+                  if filename.startswith(base) and _SEGMENT_FILE_ENDING.fullmatch(filename[len(base):])]
     return files
 
 def delete_recording(wav_path: str) -> List[str]:

@@ -57,6 +57,7 @@ class DetectionPanel(QGroupBox):
         # leave it, so the accent means "there is something to apply" rather
         # than "this button exists".
         self._on_disk = None
+        self._auto_settled = False
 
         # Retry an Apply that arrived while something else was writing.
         self._apply_timer = QTimer(self)
@@ -200,8 +201,9 @@ class DetectionPanel(QGroupBox):
             self._set_type("", detected=duration_type)
         # A settled 0 means calibration never engaged: it needs ten onset
         # valleys. A line at 0 would claim a cutoff nothing can clear.
+        self._auto_settled = existing is not None and existing < 0
         self._show_on_lane("manual" if manual else "auto",
-                           visible=manual or (existing is not None and existing < 0))
+                           visible=manual or self._auto_settled)
         self._settle()
 
     def _current_params(self):
@@ -314,6 +316,13 @@ class DetectionPanel(QGroupBox):
         if params == self._last_applied:
             self.status.emit("No change to apply.")
             return  # nothing changed since the last detect - skip the slow work
+        if (self._on_disk and params[0] == self._on_disk[0]
+                and not self._auto_settled and not self._only_strategy_changed()
+                and not has_manual_override(self.wav_path)):
+            # A Type change pins the slider too, and it is not a threshold
+            # detection found, just where the slider was parked.
+            self.status.emit("Set a threshold first: detection hasn't settled on one for this take.")
+            return
         self._last_applied = params
         min_dbfs, duration_type, strategy = params
         if self._only_strategy_changed():
