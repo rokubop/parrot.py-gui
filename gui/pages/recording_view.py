@@ -1097,7 +1097,18 @@ class RecordingView(QWidget):
         # wav. Binding the take to a path that is not there takes the editor
         # down with it. Reachable now that a take waits for the mic.
         if not os.path.isfile(seg_wav):
-            self._settle_main()
+            # Nothing for the extras to line up with either, and no checkpoint
+            # to undo them by: theirs go too.
+            self._extras_discarded = True
+            for seg in self._extra_appends:
+                self._extra_seg_workers.remove(seg)
+                try:
+                    library_ops.delete_recording(seg.source_wav)
+                except library_ops.LibraryOpError:
+                    pass
+                seg.deleteLater()
+            self._extra_appends = []
+            self._main_settled = True
             self._on_empty_segment()
             return
         if self._take_wav is None:
@@ -1295,7 +1306,9 @@ class RecordingView(QWidget):
                 pass
             note = "The audio was added, but its detection may be out of date."
         else:
-            self.history.discard_last_checkpoint()
+            # The extras may have grown on this checkpoint; Ctrl+Z evens them out.
+            if not self._extra_takes:
+                self.history.discard_last_checkpoint()
             note = "The last segment was kept as a separate recording."
         self.app_state.recordings_changed.emit()
         QMessageBox.warning(self, "Couldn't stitch the take", f"{msg}\n{note}")

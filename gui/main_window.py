@@ -237,7 +237,7 @@ class MainWindow(QMainWindow):
         """Everything quitting would throw away, in words."""
         losses = []
         if self.recording_view is not None and self.recording_view.worker:
-            losses.append("a recording in progress")
+            losses.append("the rest of a recording in progress (what's recorded is kept)")
         if self.edit_view is not None and self.edit_view.history.is_dirty():
             losses.append(f"unsaved edits to “{self.edit_view.label}”")
         for view in (self.edit_view, self.recording_view):
