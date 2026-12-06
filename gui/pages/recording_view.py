@@ -450,6 +450,11 @@ class RecordingView(QWidget):
         quantity, pct = get_quantity_rating(ms)
         tail = _toward_next(quantity, pct)
         self.v_quantity.setText(quantity + tail)
+        # What detection settled on for the whole take, set or found. Live,
+        # the type is only judged once 22.5 s into a segment, so without this
+        # it reads "determining…" for good after a short one.
+        _threshold, duration_type = read_override(self._take_wav)
+        self.v_type.setText(duration_type or "needs more sounds")
 
     def _bind_review_detection(self):
         """Hand the take to the detection panel after Pause. It reads the floor
