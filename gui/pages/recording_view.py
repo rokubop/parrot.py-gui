@@ -503,7 +503,9 @@ class RecordingView(QWidget):
         if before and not self.mic_picker.isVisible():
             self.mic_picker.populate()
         self.mic_picker.setVisible(before)
-        self.content_bar.setVisible(not before)
+        # The take's tools and view options, once paused. Recording shows
+        # only the live view.
+        self.content_bar.setVisible(self._state == "review")
         self._keep_focus(had_focus)
         self._sync_mic()
 
@@ -779,10 +781,12 @@ class RecordingView(QWidget):
                      lambda: ed.graph_display() == GRAPH_DISPLAY_WAVEFORM,
                      shown=reviewing)
         m.add_toggle("Detection", "D",
-                     self.waveform.detection_visible, self._toggle_detection)
+                     self.waveform.detection_visible, self._toggle_detection,
+                     shown=reviewing)
+        # D and L still work while recording; only the checkboxes wait.
         m.add_toggle("Levels", "L",
                      lambda: ed.levels_visible() if reviewing() else self.live.lane_visible(),
-                     self._toggle_levels)
+                     self._toggle_levels, shown=reviewing)
 
     def _synced(self, slot):
         """A key that changes the view, then the view bar showing it."""
