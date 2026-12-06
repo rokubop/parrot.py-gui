@@ -61,7 +61,9 @@ def read_override(wav_path):
         return None, None
     min_dbfs = duration_type = None
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        # lib's own encoding, the platform default: a label like "café" is
+        # cp1252 on Windows
+        with open(path, "r") as f:
             for line in f:
                 if "=" not in line:
                     continue
@@ -119,7 +121,7 @@ def resegment(wav_path, label, min_dbfs, duration_type):
     if duration_type in ("discrete", "continuous"):
         lines.append(f"{label.lower()}_duration_type={duration_type}")
     lines.append(f"{label.lower()}_min_dbfs={value}")
-    with open(override_path, "w", encoding="utf-8") as f:
+    with open(override_path, "w") as f:   # as lib reads it
         f.write("\n".join(lines) + "\n")
 
     srt = _manual_srt(seg, base)

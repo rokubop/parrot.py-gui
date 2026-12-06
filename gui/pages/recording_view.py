@@ -1100,18 +1100,7 @@ class RecordingView(QWidget):
         # wav. Binding the take to a path that is not there takes the editor
         # down with it. Reachable now that a take waits for the mic.
         if not os.path.isfile(seg_wav):
-            # Nothing for the extras to line up with either, and no checkpoint
-            # to undo them by: theirs go too.
-            self._extras_discarded = True
-            for seg in self._extra_appends:
-                self._extra_seg_workers.remove(seg)
-                try:
-                    library_ops.delete_recording(seg.source_wav)
-                except library_ops.LibraryOpError:
-                    pass
-                seg.deleteLater()
-            self._extra_appends = []
-            self._main_settled = True
+            self._drop_extras()
             self._on_empty_segment()
             return
         if self._take_wav is None:
@@ -1135,6 +1124,20 @@ class RecordingView(QWidget):
             self._seg_worker.start()
             self._settle_main()
 
+    def _drop_extras(self):
+        """The main mic has nothing this segment, so nothing for the extras to
+        line up with, and no checkpoint to undo them by: theirs go too."""
+        self._extras_discarded = True
+        for seg in self._extra_appends:
+            self._extra_seg_workers.remove(seg)
+            try:
+                library_ops.delete_recording(seg.source_wav)
+            except library_ops.LibraryOpError:
+                pass
+            seg.deleteLater()
+        self._extra_appends = []
+        self._main_settled = True
+
     def _settle_main(self):
         """The main mic's segment is in, and checkpointed if it joins a take:
         the extras may rewrite their files now."""
@@ -1150,17 +1153,28 @@ class RecordingView(QWidget):
         if worker is not None:
             worker.wait()
             worker.deleteLater()
-        self._extras_discarded = True
+        self._drop_extras()
         for w in self._extra_workers:
             w.request_stop()
         self._stop_wait_timers()
         self._wait_tier = 0
         self.waveform.clear_message()
-        self._pending_action = None
         if self._take_wav is not None:
             self._after_hint = message   # _after_segment may wait for the extras
             self._after_segment()
+        elif self._pending_action == "done":
+            self._pending_action = None
+            self._leave()       # Back or a tab was waiting: nothing to keep
+            return
         else:
+            self._pending_action = None
+            # As _on_empty_segment: an extra that caught something has no take
+            for take in self._extra_takes.values():
+                try:
+                    library_ops.delete_recording(take["wav"])
+                except library_ops.LibraryOpError:
+                    pass
+            self._extra_takes = {}
             self.record_btn.setEnabled(True)
             self.finish_btn.setEnabled(True)
             self._session_mics = None

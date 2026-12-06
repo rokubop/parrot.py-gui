@@ -44,6 +44,8 @@ def _os_errors(op):
             return op(*args, **kwargs)
         except OSError as exc:
             raise LibraryOpError(f"{exc.strerror or exc}: {exc.filename or ''}".rstrip(": ")) from exc
+        except UnicodeError as exc:   # a name the platform's encoding can't write
+            raise LibraryOpError(f"Couldn't write that name: {exc.reason}") from exc
     return run
 
 

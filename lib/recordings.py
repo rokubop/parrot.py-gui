@@ -151,12 +151,13 @@ def _relabel_thresholds(lines, old_label, new_label):
             for line in lines]
 
 def _rewrite_lines(path, change):
-    with open(path, "r", encoding="utf-8", newline="") as f:
+    # The platform's encoding, as lib writes and reads srts and thresholds
+    with open(path, "r", newline="") as f:
         lines = f.read().splitlines(keepends=True)
     changed = change(lines)
     if changed == lines:
         return
     temp = path + ".tmp"
-    with open(temp, "w", encoding="utf-8", newline="") as f:
+    with open(temp, "w", newline="") as f:
         f.writelines(changed)
     os.replace(temp, path)
