@@ -106,6 +106,7 @@ class RecordingView(QWidget):
         self._main_settled = False
         self._awaiting_extras = False
         self._after_hint = ""
+        self._resuming = False
         self._retiring = []             # stopped workers still finishing
         self._pending_action = None     # 'pause' | 'done' while a segment stops
         self._exit_after_apply = False  # leaving, once the re-detect we asked for lands
@@ -973,6 +974,7 @@ class RecordingView(QWidget):
         self._extras_failed = []
         self._extra_appends = []
         self._main_settled = False
+        self._resuming = self._take_wav is not None
         self._was_detected = False
         self._peak_dbfs = None
         self.worker.frame_recorded.connect(self.waveform.append_live_data)
@@ -1101,6 +1103,11 @@ class RecordingView(QWidget):
         if worker is not None:
             worker.wait()
             worker.deleteLater()
+        if self._pending_action is None:
+            # Nobody stopped it: the recorder hit an error. The extras would
+            # record on, and review waits for them.
+            for w in self._extra_workers:
+                w.request_stop()
         # Stopped before the mic delivered: the worker deleted its own empty
         # wav. Binding the take to a path that is not there takes the editor
         # down with it. Reachable now that a take waits for the mic.
@@ -1250,6 +1257,14 @@ class RecordingView(QWidget):
                 pass
             return
         take = self._extra_takes.get(mic)
+        if take is None and self._resuming:
+            # Missed the take's start: alone it would begin mid-take and sit
+            # outside its group
+            try:
+                library_ops.delete_recording(seg_wav)
+            except library_ops.LibraryOpError:
+                pass
+            return
         if take is None:
             self._extra_takes[mic] = {"wav": seg_wav, "srt": seg_srt}
             self.app_state.recordings_changed.emit()

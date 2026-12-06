@@ -294,15 +294,20 @@ def _write_wav(path, nch, sw, fr, data):
     """All or nothing: a write that fails part way (a full disk) leaves the
     take as it was, so a failure that says nothing changed is true."""
     temp = path + ".tmp"
-    out = wave.open(temp, "wb")
     try:
-        out.setnchannels(nch)
-        out.setsampwidth(sw)
-        out.setframerate(fr)
-        out.writeframes(data)
-    finally:
-        out.close()
-    os.replace(temp, path)
+        out = wave.open(temp, "wb")
+        try:
+            out.setnchannels(nch)
+            out.setsampwidth(sw)
+            out.setframerate(fr)
+            out.writeframes(data)
+        finally:
+            out.close()
+        os.replace(temp, path)
+    except Exception:
+        if os.path.exists(temp):
+            os.remove(temp)
+        raise
 
 
 class AppendWorker(QThread):

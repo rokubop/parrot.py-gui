@@ -414,5 +414,3 @@ def help_button(parent, key):
     btn = _flat_help_button(parent)
     btn.clicked.connect(lambda: show_help(parent, key))
     return btn
-
-

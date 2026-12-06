@@ -356,6 +356,12 @@ class ClipEditorWidget(QWidget):
             self.history.discard_last_checkpoint()
         self.set_busy(False)
         self.history_changed.emit()
+        if changed and not self._cut_applied:
+            # The wav on screen was rewritten before a later mic's failed
+            self.audio_graph.load(self.wav_path, self.srt_provider(), self.label,
+                                  view=self.audio_graph.view_range())
+            self.refresh_levels()
+            self._samples = None
         if self._cut_applied or changed:
             self.edited.emit()
             self.status.emit(f"{self._cut_note}  Detection is out of date.")
