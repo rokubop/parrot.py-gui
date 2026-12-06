@@ -74,8 +74,11 @@ class MicStream(QThread):
     def attach(self, queue):
         self._consumer = queue
 
-    def detach(self):
-        self._consumer = None
+    def detach(self, queue):
+        """Only its own: an old recorder finishing late must not cut off the
+        one attached since."""
+        if self._consumer is queue:
+            self._consumer = None
 
     def request_stop(self):
         self._stop = True
@@ -94,7 +97,7 @@ class SharedStream:
         self._mic.attach(self._queue)
 
     def stop(self):
-        self._mic.detach()
+        self._mic.detach(self._queue)
 
     def close(self):
-        self._mic.detach()
+        self._mic.detach(self._queue)

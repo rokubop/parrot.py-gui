@@ -105,6 +105,7 @@ class RecordingView(QWidget):
         self._extra_appends = []
         self._main_settled = False
         self._awaiting_extras = False
+        self._after_hint = ""
         self._retiring = []             # stopped workers still finishing
         self._pending_action = None     # 'pause' | 'done' while a segment stops
         self._exit_after_apply = False  # leaving, once the re-detect we asked for lands
@@ -905,6 +906,8 @@ class RecordingView(QWidget):
             return
         if self._state == "idle" and not self._mic_ready():
             return      # R before the mic has delivered; the button says so
+        if self._state == "idle" and self._extra_workers:
+            return      # a cancelled segment's extras, gone in a moment
         if self._state in ("idle", "review"):
             self._start_segment()
         elif self._state == "recording":
@@ -1155,6 +1158,7 @@ class RecordingView(QWidget):
         self.waveform.clear_message()
         self._pending_action = None
         if self._take_wav is not None:
+            self._after_hint = message   # _after_segment may wait for the extras
             self._after_segment()
         else:
             self.record_btn.setEnabled(True)
@@ -1329,7 +1333,8 @@ class RecordingView(QWidget):
         self._bind_review_detection()
         self._show_take_summary()
         self._set_state("review")
-        self.hint.setText("")
+        self.hint.setText(self._after_hint)
+        self._after_hint = ""
 
     # ---- review: the take is edited through the shared editor ----------
 

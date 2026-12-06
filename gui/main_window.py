@@ -246,6 +246,12 @@ class MainWindow(QMainWindow):
                               f"({view.detection.pending_summary()})")
         return losses
 
+    def _clear_histories(self):
+        """Undo snapshots are wav copies in the temp folder."""
+        for view in (self.recording_view, self.edit_view):
+            if view is not None:
+                view.history.clear()
+
     def closeEvent(self, event):
         # A worker rewriting a wav can't be stopped part way, and deleting its
         # running thread aborts the process.
@@ -258,6 +264,7 @@ class MainWindow(QMainWindow):
             return
         losses = self.at_risk()
         if not losses:
+            self._clear_histories()
             if self.recording_view is not None:
                 self.recording_view.shutdown()   # mics and retiring threads
             event.accept()
@@ -274,6 +281,7 @@ class MainWindow(QMainWindow):
             # Edits are on disk from the moment they're made; Save only keeps them.
             if self.edit_view is not None and self.edit_view.history.is_dirty():
                 self.edit_view.history.revert_to_baseline()
+            self._clear_histories()
             if self.recording_view is not None:
                 self.recording_view.shutdown()
             event.accept()
