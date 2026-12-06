@@ -1,17 +1,15 @@
 """Help rendering: the diagrams, and one renderer for a help topic.
 
 The words live in `gui/content/`. This module turns a topic from there
-into a widget, and that same widget is what the ``?  Help`` modal shows and
-what the About page stacks up - so a topic is written once and drawn the same
-way wherever it appears.
+into a widget, so a topic is written once and drawn the same way wherever it
+appears.
 """
 import math
 
 from PyQt6.QtCore import Qt, QRectF, QPointF
 from PyQt6.QtGui import QPainter, QColor, QFont, QPen, QPolygonF
 from PyQt6.QtWidgets import (
-    QApplication, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QWidget, QFrame, QSizePolicy
+    QVBoxLayout, QLabel, QScrollArea, QWidget, QFrame, QSizePolicy
 )
 
 from gui import components, content, theme
@@ -305,9 +303,8 @@ def topic_content(key, parent=None, stretch=True):
     """A topic drawn as a widget: lede, diagram, intro, code, rows, tables,
     note.
 
-    The one renderer for help. The ``?  Help`` modal shows this, and the About
-    page stacks one per topic, so a topic looks the same in both and gains
-    nothing by being defined twice.
+    The one renderer for help, so a topic looks the same wherever it is
+    shown.
     """
     spec = content.get(key) if isinstance(key, str) else key
     panel = QWidget(parent)
@@ -362,55 +359,3 @@ def scrolled(content, max_height=560):
     scroll.setMaximumHeight(max_height)
     scroll.setMinimumWidth(content.sizeHint().width() + 8)
     return scroll
-
-
-def _fit_to_screen(dlg, content_widget, width=760):
-    """Open at the size the content wants, capped by a fraction of the actual
-    screen - help you have to scroll is help you skim."""
-    screen = dlg.screen() or QApplication.primaryScreen()
-    available = screen.availableGeometry() if screen else None
-    max_h = int(available.height() * 0.85) if available else 720
-    max_w = int(available.width() * 0.7) if available else width
-    wanted = content_widget.sizeHint()
-    dlg.resize(min(max(width, wanted.width() + 56), max_w),
-               min(wanted.height() + 96, max_h))
-
-
-def show_help(parent, key):
-    title = content.title(key)
-    dlg = QDialog(parent)
-    dlg.setWindowTitle(title)
-    v = QVBoxLayout(dlg)
-    v.setContentsMargins(20, 16, 20, 16)
-    panel = topic_content(key)
-    v.addWidget(scrolled(panel, max_height=16777215))
-
-    close = QPushButton("Close")
-    close.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-    close.clicked.connect(dlg.accept)
-    row = QHBoxLayout()
-    row.addStretch()
-    row.addWidget(close)
-    v.addLayout(row)
-    _fit_to_screen(dlg, panel)
-    dlg.exec()
-
-
-def _flat_help_button(parent):
-    t = theme.colors()
-    btn = QPushButton("?  Help", parent)
-    btn.setFlat(True)
-    btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-    btn.setStyleSheet(
-        f"QPushButton {{ color: {t['text_dim']}; background: transparent; "
-        f"border: none; }} "
-        f"QPushButton:hover {{ color: {t['text_bright']}; }} "
-        + theme.padding_and_focus_ring("QPushButton", padding="2px 6px"))
-    return btn
-
-
-def help_button(parent, key):
-    """Flat '? Help' button wired to the topic's modal."""
-    btn = _flat_help_button(parent)
-    btn.clicked.connect(lambda: show_help(parent, key))
-    return btn

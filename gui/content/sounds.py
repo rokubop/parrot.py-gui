@@ -3,9 +3,7 @@ does with them.
 
 Copy only. Edited here, drawn by `gui.widgets.help_dialog`.
 """
-from gui.content import (tab, topic, MS_PER_FRAME, MIN_TRAIN_SECONDS,
-                         GOOD_TRAIN_SECONDS, SUFFICIENT_S, GOOD_S,
-                         EXCELLENT_S)
+from gui.content import tab, topic, MS_PER_FRAME
 from config.config import (CURRENT_DETECTION_STRATEGY,
                            THRESHOLD_DETECTION)
 
@@ -31,24 +29,6 @@ SOUNDS_ROWS = (
     ("Distractors", "Record the noises you want ignored - table bumps, throat "
                     "clears, keyboard - as their own sound, and map them to "
                     "nothing."),
-)
-
-RECORD_ROWS = (
-    ("Good sounds", "Tongue clicks, lip pops, palate clicks, “sh” / “ss” "
-                    "hisses, short vowels - distinct from each other and from "
-                    "normal speech. “Choosing sounds”, on the New sound "
-                    "dialog, goes into which ones work and why."),
-    ("Goal", "Record each sound until its Data rating says Excellent "
-             "(~80 s of detected sound). More data beats more sounds."),
-    ("How many", "2 sounds minimum to train. A daily-driver setup is "
-                 "usually 10-20."),
-    ("Time", "A real commitment: 1 hr+ of recording spread over multiple "
-             "days, 4 hr+ for a full model. Bursts are fine; every "
-             "recording is saved as you go."),
-    ("Mic", "A quiet room, and the mic you'll actually use day to day (pick "
-            "it in the Audio menu). Avoid dynamic mics - takes vary too much "
-            "between sessions."),
-    ("Where", "Sounds tab: “+ New sound”, then “+ Add recording”."),
 )
 
 DETECTION_ROWS = (
@@ -88,49 +68,11 @@ DETECTION_SHORT = (
     "Thresholds calibrate as you record and need ~10 sounds to settle. A "
     "threshold you set beats it, for that recording only.")
 
-QUALITY_ROWS = (
-    ("Signal to noise", "How far your sound stands above the room. A quiet "
-                        "room and a steady mic distance make the line between "
-                        "sound and silence sharp; a noisy one blurs it. This "
-                        "is separate from how much you have recorded."),
-)
-
-QUANTITY_INTRO = ("<p>Each sound is rated on its <b>detected</b> time - the "
-                  "blue regions only, never the silence around them.</p>")
-
-# (rating name, the span it covers). The colour comes from theme.QUANTITY_COLORS
-# at render time, so this stays copy.
-QUANTITY_BANDS = (
-    ("Not enough", f"under {SUFFICIENT_S:g}s"),
-    ("Sufficient", f"{SUFFICIENT_S:g}s to {GOOD_S:g}s"),
-    ("Good", f"{GOOD_S:g}s to {EXCELLENT_S:g}s"),
-    ("Excellent", f"{EXCELLENT_S:g}s and up"),
-)
-
-QUANTITY_NOTE = ("<p>Guidelines, not limits. Good is usually enough to train "
-                 "something usable; Excellent gives the classifier variety. "
-                 "The sound left at Not enough is the one the model will "
-                 "confuse most, so it is where another recording pays "
-                 "best.</p>")
-
-
 TAB = tab("sounds", "Sounds",
-          "Recording the sounds a model learns. Everything here is also on "
-          "the Sounds tab, behind ?  Help.", (
+          "Recording the sounds a model learns.", (
     topic("sounds", "Choosing sounds", rows=SOUNDS_ROWS, diagram="frames",
           short="Which noises work as triggers, and which fight with speech.",
           shown_on="New sound dialog"),
-    topic("record", "Recording sounds", rows=RECORD_ROWS,
-          short=f"Record each sound until it rates Excellent. "
-                f"{MIN_TRAIN_SECONDS}s is the minimum, ~80s is plenty.",
-          shown_on="Sounds tab"),
     topic("detection", "Detection: what counts as sound", rows=DETECTION_ROWS,
           short=DETECTION_SHORT, shown_on="Edit recording"),
-    topic("quantity", "How much data you need", intro=QUANTITY_INTRO,
-          bands=QUANTITY_BANDS, note=QUANTITY_NOTE,
-          short=f"Detected sound per label. Under {MIN_TRAIN_SECONDS}s is "
-                f"too little; around {GOOD_TRAIN_SECONDS}s is where a model "
-                f"starts being usable."),
-    topic("quality", "Sound quality", rows=QUALITY_ROWS,
-          short="How far your sound stands above the room."),
 ))

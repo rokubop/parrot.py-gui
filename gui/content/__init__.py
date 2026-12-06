@@ -1,10 +1,9 @@
 """Every word the app teaches with, in one place.
 
 Organised the way the app is: one module per tab, each ending in a ``TAB``
-holding its topics. A topic is written once here and drawn in three places -
-the ``?  Help`` modal beside the control, the About page (which is this
-package end to end), and any tooltip that would otherwise re-explain the same
-thing in its own words.
+holding its topics. A topic is written once here and drawn wherever it is
+needed - a dialog, or a tooltip that would otherwise re-explain the same thing
+in its own words.
 
 Copy only. No Qt, so anything may import it. A topic names its picture with a
 string; `gui.widgets.help_dialog` owns the drawings and the rendering.
@@ -51,7 +50,7 @@ def topic(key, title, rows=None, diagram=None, lede=None, intro=None,
     """One topic, in the two lengths the app needs.
 
     `short` is the one-line version a tooltip shows; everything else is the
-    full version behind ``?  Help`` and on the About page. A control that
+    full version. A control that
     would otherwise carry its own paragraph points at `short` instead, which
     is what keeps a tooltip and its help topic from drifting apart.
 
@@ -69,7 +68,7 @@ def topic(key, title, rows=None, diagram=None, lede=None, intro=None,
     narrow label is a table nobody reads.
 
     `diagram` names one of help_dialog.DIAGRAMS. `shown_on` says where the
-    topic's Help button lives, for readers of the About page.
+    topic is drawn.
     """
     return dict(key=key, title=title, rows=rows, diagram=diagram, lede=lede,
                 intro=intro, note=note, bands=bands, code=code, tables=tables,
@@ -93,8 +92,8 @@ from gui.content import sounds  # noqa: E402
 
 TABS = (sounds.TAB,)
 
-# Every topic by key. Keys are the app-wide handle for a piece of help -
-# help_button(self, "record") - so they outlive whichever tab a topic sits in.
+# Every topic by key. Keys are the app-wide handle for a piece of help, so
+# they outlive whichever tab a topic sits in.
 TOPICS = {t["key"]: t for tb in TABS for t in tb["topics"]}
 
 

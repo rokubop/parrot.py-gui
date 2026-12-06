@@ -108,7 +108,6 @@ class SoundsPage(QWidget):
         self.left_title = QLabel("Sounds")
         title_row.addWidget(self.left_title)
         title_row.addStretch()
-        title_row.addWidget(help_dialog.help_button(self, "record"))
         left_layout.addLayout(title_row)
         self.sound_list = QTreeWidget()
         self.sound_list.setAccessibleName("Sounds")
