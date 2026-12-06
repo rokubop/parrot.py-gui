@@ -59,20 +59,14 @@ class WaveformWidget(QWidget):
         # recorder flagged the frame as sound, from a recycled pool of
         # LinearRegionItems.
         #
-        # Provisional twice over, which the caption says and the styling does
-        # not: never revised once drawn, and Pause re-judges the whole take from
-        # 0:00 anyway. Hatching them was tried and read as broken.
+        # Provisional: never revised once drawn, and Pause re-judges the whole
+        # take from 0:00. Hatching them was tried and read as broken; a caption
+        # saying so was tried and read as noise.
         self._det_brush = QColor(90, 175, 245); self._det_brush.setAlpha(55)
         self._det_pen = pg.mkPen(QColor(90, 175, 245, 90))
         self._det_regions = []
         self._det_visible = True
         self.MAX_DET_REGIONS = 160
-
-        self.provisional = pg.TextItem(color=QColor(90, 175, 245, 210), anchor=(0, 0))
-        self.provisional.setText("provisional, re-detected when you pause")
-        self.provisional.setZValue(25)
-        self.provisional.setVisible(False)
-        self.plot_widget.addItem(self.provisional)
 
         # Cut mark: click the waveform to mark where to cut back to; everything
         # from there to the record head shades red and Backspace/Delete removes
@@ -181,7 +175,6 @@ class WaveformWidget(QWidget):
         if not visible:
             for reg in self._det_regions:
                 reg.setVisible(False)
-            self.provisional.setVisible(False)
         elif self._live_len:
             self._redraw_live()
 
@@ -266,11 +259,6 @@ class WaveformWidget(QWidget):
             self._det_regions[i].setVisible(True)
         for j in range(len(runs), len(self._det_regions)):
             self._det_regions[j].setVisible(False)
-        # Only once there is something to caption.
-        self.provisional.setVisible(bool(runs))
-        if runs:
-            x0 = self._vb.viewRange()[0][0]
-            self.provisional.setPos(x0, self.LIVE_Y_RANGE)
 
     def drop_last_seconds(self, seconds):
         """Remove the most recent N seconds from the live view (mirrors the
@@ -356,7 +344,6 @@ class WaveformWidget(QWidget):
         self.plot_item.setData([], [])
         for reg in self._det_regions:
             reg.setVisible(False)
-        self.provisional.setVisible(False)
         self.cut_region.setVisible(False)
         self.plot_widget.setYRange(-self.LIVE_Y_RANGE, self.LIVE_Y_RANGE, padding=0)
         self.plot_widget.setXRange(0, self.LIVE_WINDOW_SECONDS, padding=0)
