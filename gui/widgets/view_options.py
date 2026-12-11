@@ -1,4 +1,4 @@
-"""View bar: how the audio on screen is shown, on the right of the row above it.
+"""View options: how the audio on screen is shown, on the right of the row above it.
 
 The controls read their state from the page; ``sync()`` after a key changes
 one.
@@ -13,21 +13,21 @@ def _always():
     return True
 
 
-class ViewBar(QFrame):
+class ViewOptions(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setObjectName("viewBar")
+        self.setObjectName("viewOptions")
         self._synced = []      # refresh callables, one per control
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(6)
         t = theme.colors()
         self.setStyleSheet(
-            f"QFrame#viewBar {{ border: none; background: transparent; }} "
-            f"QFrame#viewBar QCheckBox, QFrame#viewBar QRadioButton {{ "
+            f"QFrame#viewOptions {{ border: none; background: transparent; }} "
+            f"QFrame#viewOptions QCheckBox, QFrame#viewOptions QRadioButton {{ "
             f"background: transparent; color: {t['text']}; spacing: 6px; "
             f"border: 2px solid transparent; border-radius: {t['radius']}; padding: 2px 4px; }} "
-            f"QFrame#viewBar QCheckBox:focus, QFrame#viewBar QRadioButton:focus {{ "
+            f"QFrame#viewOptions QCheckBox:focus, QFrame#viewOptions QRadioButton:focus {{ "
             f"border-color: {t['focus']}; }}")
 
     def add_choice(self, options, current, pick):

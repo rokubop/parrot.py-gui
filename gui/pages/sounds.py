@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QEvent
 from PyQt6.QtGui import QColor
 from gui.widgets.recording_card import RecordingCard
-from gui.widgets.view_bar import ViewBar
+from gui.widgets.view_options import ViewOptions
 from gui.widgets.audio_graph import GRAPH_DISPLAY_WAVEFORM, GRAPH_DISPLAY_SPECTROGRAM
 from gui.widgets.confirm_dialog import confirm_destructive
 from gui.widgets.new_sound_dialog import prompt_new_sound_name
@@ -54,7 +54,7 @@ class SoundsPage(QWidget):
     │ Sound  Data  Detect.││ sound_title                                     menu_btn │
     │ pop    Good  1m 04s ││ sound_stats                                              │
     │ ss     Good   51.0s ││ sound_quantity                                           │
-    │                     ││                                                 view_bar │
+    │                     ││                                             view_options │
     │                     │├ cards_scroll ────────────────────────────────────────────┤
     │                     ││ ┌ cards_container ─────────────────────────────────────┐ │
     │                     ││ │ ┌ RecordingCard ───────────────────────────────────┐ │ │
@@ -194,22 +194,22 @@ class SoundsPage(QWidget):
         actions = QHBoxLayout()
         actions.setContentsMargins(0, 10, 0, 0)
         actions.addStretch()
-        self.view_bar = ViewBar()
-        self.view_bar.setAccessibleName("View")
-        self._view_bar_add_options()
-        actions.addWidget(self.view_bar)
+        self.view_options = ViewOptions()
+        self.view_options.setAccessibleName("View options")
+        self._add_view_options()
+        actions.addWidget(self.view_options)
         v.addLayout(actions)
         return header
 
-    def _view_bar_add_options(self):
-        self.view_bar.add_choice(
+    def _add_view_options(self):
+        self.view_options.add_choice(
             [("Waveform", "S", GRAPH_DISPLAY_WAVEFORM),
              ("Spectrogram", "S", GRAPH_DISPLAY_SPECTROGRAM)],
             lambda: self._graph_display, self._cards_set_graph_display)
-        self.view_bar.add_toggle(
+        self.view_options.add_toggle(
             "Normalize", "N", lambda: self._normalized, self._toggle_normalized,
             enabled=lambda: self._graph_display == GRAPH_DISPLAY_WAVEFORM)
-        self.view_bar.add_toggle(
+        self.view_options.add_toggle(
             "Detection", "D", lambda: self._regions_visible, self._toggle_regions_visible)
 
     # ---- data ----------------------------------------------------------
@@ -491,7 +491,7 @@ class SoundsPage(QWidget):
             super().keyPressEvent(event)
         elif not event.isAutoRepeat():
             toggle()
-            self.view_bar.sync()
+            self.view_options.sync()
 
     def _toggle_selected_expanded(self):
         card = self._selected_card
