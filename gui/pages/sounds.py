@@ -458,7 +458,10 @@ class SoundsPage(QWidget):
                 and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down)
                 and any(obj in (c.play_btn, c.menu_btn) for c in self._cards)):
             self._step_selection(-1 if event.key() == Qt.Key.Key_Up else 1)
-            self._selected_card.play_btn.setFocus(Qt.FocusReason.OtherFocusReason)
+            card = self._selected_card
+            # An unreadable card's Play is disabled and can't take focus
+            (card.play_btn if card.play_btn.isEnabled() else card.menu_btn).setFocus(
+                Qt.FocusReason.OtherFocusReason)
             return True
         # The card area would scroll on the arrows; the page's keys win
         if event.type() == QEvent.Type.KeyPress and (
@@ -499,7 +502,7 @@ class SoundsPage(QWidget):
         # Lay out the new height first, or the scroll range is still the old one
         card.layout().activate()
         self.cards_scroll.widget().layout().activate()
-        QApplication.sendPostedEvents()
+        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
         self.cards_scroll.ensureWidgetVisible(card)
 
     def _toggle_for_key(self, key):
