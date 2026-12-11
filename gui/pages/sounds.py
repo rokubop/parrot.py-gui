@@ -44,7 +44,7 @@ def _card_action(event):
 
 
 # Decision - hotkeys take priority over type-to-search since we're not dealing
-# with a very big set and user can use arrows or something
+# with a very big set and user can use arrows
 PAGE_LETTERS = (Qt.Key.Key_N, Qt.Key.Key_S, Qt.Key.Key_D, Qt.Key.Key_E, Qt.Key.Key_Z)
 
 
