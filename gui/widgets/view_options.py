@@ -28,7 +28,9 @@ class ViewOptions(QFrame):
             f"background: transparent; color: {t['text']}; spacing: 6px; "
             f"border: 2px solid transparent; border-radius: {t['radius']}; padding: 2px 4px; }} "
             f"QFrame#viewOptions QCheckBox:focus, QFrame#viewOptions QRadioButton:focus {{ "
-            f"border-color: {t['focus']}; }}")
+            f"border-color: {t['focus']}; }} "
+            f"QFrame#viewOptions QCheckBox:disabled, QFrame#viewOptions QRadioButton:disabled {{ "
+            f"color: {t['disabled_text']}; }}")
 
     def add_choice(self, options, current, pick):
         """One of several, e.g. waveform or spectrogram. ``options`` are

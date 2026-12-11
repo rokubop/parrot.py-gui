@@ -459,6 +459,10 @@ class SoundsPage(QWidget):
         QMessageBox.warning(self, "Playback", message)
 
     def eventFilter(self, obj, event):
+        if (event.type() == QEvent.Type.KeyPress and obj is self.sound_list
+                and keys.has_no_modifiers(event) and event.key() in PAGE_LETTERS):
+            self.keyPressEvent(event)
+            return True   # never type-to-find, even on a sound with nothing to act on
         # A focused button would move focus on the arrows instead
         if (event.type() == QEvent.Type.KeyPress and keys.has_no_modifiers(event)
                 and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down)
@@ -474,9 +478,7 @@ class SoundsPage(QWidget):
                 (obj is self.cards_scroll
                  and event.key() not in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab))
                 or (_card_action(event) and self._card_for_keys() is not None
-                    and not (obj is self.sound_list and _sound_list_keeps(event)))
-                or (obj is self.sound_list and keys.has_no_modifiers(event)
-                    and self._toggle_for_key(event.key()) is not None)):
+                    and not (obj is self.sound_list and _sound_list_keeps(event)))):
             event.accept()
             self.keyPressEvent(event)
             return event.isAccepted()
