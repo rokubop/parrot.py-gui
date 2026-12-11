@@ -43,9 +43,14 @@ def _card_action(event):
     return None
 
 
+# Work from the sound list too, where the page lands; it keeps the other letters
+PAGE_LETTERS = (Qt.Key.Key_N, Qt.Key.Key_S, Qt.Key.Key_D, Qt.Key.Key_E, Qt.Key.Key_Z)
+
+
 def _sound_list_keeps(event):
     """Home for its first sound, and letters so typing a name finds it."""
-    return event.key() == Qt.Key.Key_Home or event.text().isalnum()
+    return event.key() == Qt.Key.Key_Home or (
+        event.text().isalnum() and event.key() not in PAGE_LETTERS)
 
 
 class SoundsPage(QWidget):
@@ -468,7 +473,9 @@ class SoundsPage(QWidget):
                 (obj is self.cards_scroll
                  and event.key() not in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab))
                 or (_card_action(event) and self._card_for_keys() is not None
-                    and not (obj is self.sound_list and _sound_list_keeps(event)))):
+                    and not (obj is self.sound_list and _sound_list_keeps(event)))
+                or (obj is self.sound_list and keys.has_no_modifiers(event)
+                    and self._toggle_for_key(event.key()) is not None)):
             event.accept()
             self.keyPressEvent(event)
             return event.isAccepted()

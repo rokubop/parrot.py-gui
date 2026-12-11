@@ -178,7 +178,7 @@ class RecordingCard(QFrame):
             "RecordingCard { border: 1px solid %s; border-radius: %s; "
             "background-color: %s; } "
             "RecordingCard:hover { border-color: %s; }"
-            % (color, t["radius"], t["card"], t["accent"]))
+            % (color, t["radius"], t["card"], color if selected else t["control_border"]))
 
     def set_graph_display(self, graph_display):
         # Remembered, so an audio graph built later starts in it
