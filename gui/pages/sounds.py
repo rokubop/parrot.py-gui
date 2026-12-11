@@ -1,6 +1,6 @@
 import os
 from PyQt6.QtWidgets import (
-    QWidget, QHBoxLayout, QVBoxLayout, QLabel, QTreeWidget, QTreeWidgetItem,
+    QApplication, QWidget, QHBoxLayout, QVBoxLayout, QLabel, QTreeWidget, QTreeWidgetItem,
     QHeaderView, QSplitter, QScrollArea, QFrame, QPushButton,
     QMenu, QInputDialog, QMessageBox
 )
@@ -326,6 +326,7 @@ class SoundsPage(QWidget):
         card.playback_failed.connect(self._on_card_playback_failed)
         card.action.connect(self._on_card_action)
         card.play_btn.installEventFilter(self)
+        card.menu_btn.installEventFilter(self)
         return card
 
     def _cards_container_new(self):
@@ -452,6 +453,13 @@ class SoundsPage(QWidget):
         QMessageBox.warning(self, "Playback", message)
 
     def eventFilter(self, obj, event):
+        # A focused button would move focus on the arrows instead
+        if (event.type() == QEvent.Type.KeyPress and keys.has_no_modifiers(event)
+                and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down)
+                and any(obj in (c.play_btn, c.menu_btn) for c in self._cards)):
+            self._step_selection(-1 if event.key() == Qt.Key.Key_Up else 1)
+            self._selected_card.play_btn.setFocus(Qt.FocusReason.OtherFocusReason)
+            return True
         # The card area would scroll on the arrows; the page's keys win
         if event.type() == QEvent.Type.KeyPress and (
                 (obj is self.cards_scroll
@@ -485,9 +493,18 @@ class SoundsPage(QWidget):
             toggle()
             self.view_bar.sync()
 
+    def _toggle_selected_expanded(self):
+        card = self._selected_card
+        card.toggle_expanded()
+        # Lay out the new height first, or the scroll range is still the old one
+        card.layout().activate()
+        self.cards_scroll.widget().layout().activate()
+        QApplication.sendPostedEvents()
+        self.cards_scroll.ensureWidgetVisible(card)
+
     def _toggle_for_key(self, key):
         return {
-            Qt.Key.Key_E: lambda: self._selected_card.toggle_expanded(),
+            Qt.Key.Key_E: self._toggle_selected_expanded,
             Qt.Key.Key_N: self._toggle_normalized,
             Qt.Key.Key_S: self._toggle_graph_display,
             Qt.Key.Key_D: self._toggle_regions_visible,
