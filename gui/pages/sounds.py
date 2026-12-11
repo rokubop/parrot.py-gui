@@ -43,7 +43,9 @@ def _card_action(event):
     return None
 
 
-# Work from the sound list too, where the page lands; it keeps the other letters
+# Deliberate: the page's letter keys work from the sound list too, since focus
+# lands there, so type-to-find gives up these letters. A short list of sounds
+# is quick to arrow through; the other letters still find by name.
 PAGE_LETTERS = (Qt.Key.Key_N, Qt.Key.Key_S, Qt.Key.Key_D, Qt.Key.Key_E, Qt.Key.Key_Z)
 
 
