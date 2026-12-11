@@ -1,18 +1,6 @@
-"""Check boxes and radio buttons that can be seen.
-
-Fusion derives its indicator from the palette, which here rendered #3c434f on
-#23272e - 1.5:1, well under the 3:1 non-text contrast rule. Restyling the
-indicator in QSS is the wrong fix: setting any `::indicator` property makes
-Qt take the stylesheet path for the whole control, and a stylesheet indicator
-draws no tick unless handed an image file. So the box is painted here - one
-primitive, over Fusion.
-
-  state       box            border               mark
-  unchecked   base           control_border 4.8   -
-  hover       base           text          11.5   -
-  checked     accent         accent               accent_text 9.4
-  disabled    disabled_bg    border               disabled_text
-"""
+"""Check boxes and radio buttons, painted over Fusion, which drew them at 1.5:1
+on the dark theme. Not QSS: styling `::indicator` hands the whole control to the
+stylesheet, and that draws no tick without an image file."""
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QProxyStyle, QStyle, QStyleFactory
