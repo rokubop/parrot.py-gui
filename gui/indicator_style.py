@@ -1,6 +1,9 @@
-"""Check boxes and radio buttons, painted over Fusion, which drew them at 1.5:1
-on the dark theme. Not QSS: styling `::indicator` hands the whole control to the
-stylesheet, and that draws no tick without an image file."""
+"""Draws the box of every check box and the circle of every radio button in the
+app, in the theme's colours. Qt's own Fusion look drew them too dark to see on
+our background. Installed once, in app.py.
+
+Not done in the stylesheet: styling `::indicator` loses the tick unless it's an
+image file."""
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QProxyStyle, QStyle, QStyleFactory
