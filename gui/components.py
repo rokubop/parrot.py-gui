@@ -83,32 +83,38 @@ def center_in(layout, panel):
 def more_button(tooltip, accessible_name, fill, beside=None):
     """setMenu, not exec() at a point: otherwise clicking the button again
     reopens the menu instead of closing it."""
-    btn = QPushButton()
-    btn.setObjectName("moreButton")
-    btn.setIcon(icons.dots())
-    btn.setIconSize(QSize(13, 13))
-    btn.setToolTip(tooltip)
-    btn.setAccessibleName(accessible_name)
-    btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-    btn.setFixedWidth(40)
-    btn.setStyleSheet(more_button_style())
-    reference = beside if beside is not None else QPushButton("Ag")
-    reference.ensurePolished()
-    btn.setFixedHeight(reference.sizeHint().height())
+    btn = icon_button(icons.dots(), tooltip, accessible_name, beside, icon_size=13)
     menu = QMenu(btn)
     menu.aboutToShow.connect(lambda: (menu.clear(), fill(menu)))
     btn.setMenu(menu)
     return btn
 
 
-def more_button_style():
+def icon_button(icon, tooltip, accessible_name, beside=None, icon_size=14):
+    """Borderless until hovered or focused. As tall as ``beside``."""
+    btn = QPushButton()
+    btn.setObjectName("iconButton")
+    btn.setIcon(icon)
+    btn.setIconSize(QSize(icon_size, icon_size))
+    btn.setToolTip(tooltip)
+    btn.setAccessibleName(accessible_name)
+    btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+    btn.setFixedWidth(40)
+    btn.setStyleSheet(icon_button_style())
+    reference = beside if beside is not None else QPushButton("Ag")
+    reference.ensurePolished()
+    btn.setFixedHeight(reference.sizeHint().height())
+    return btn
+
+
+def icon_button_style():
     t = theme.colors()
-    return (f"QPushButton#moreButton {{ background: transparent; "
+    return (f"QPushButton#iconButton {{ background: transparent; "
             f"border: 1px solid transparent; border-radius: {t['radius']}; "
             f"padding: 6px 8px; }} "
-            f"QPushButton#moreButton:hover {{ background: {t['button_hover']}; }} "
-            f"QPushButton#moreButton:pressed, QPushButton#moreButton:open {{ "
+            f"QPushButton#iconButton:hover {{ background: {t['button_hover']}; }} "
+            f"QPushButton#iconButton:pressed, QPushButton#iconButton:open {{ "
             f"background: {t['button']}; }} "
-            f"QPushButton#moreButton:focus {{ border: 2px solid {t['focus']}; "
+            f"QPushButton#iconButton:focus {{ border: 2px solid {t['focus']}; "
             f"padding: 5px 7px; }} "
-            f"QPushButton#moreButton::menu-indicator {{ image: none; width: 0px; }}")
+            f"QPushButton#iconButton::menu-indicator {{ image: none; width: 0px; }}")

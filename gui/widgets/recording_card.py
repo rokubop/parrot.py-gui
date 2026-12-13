@@ -32,6 +32,7 @@ class RecordingCard(QFrame):
     picked = pyqtSignal(object)
     action = pyqtSignal(object, str)
     range_selected = pyqtSignal(object)
+    resized = pyqtSignal(object)
 
     def __init__(self, name, label, wav_path, srt_path, mics=1, parent=None):
         super().__init__(parent)
@@ -116,6 +117,15 @@ class RecordingCard(QFrame):
 
         row.addStretch()
 
+        # Checkable, so a screen reader hears pressed or not under one fixed name
+        self._expand_icon = icons.expand()
+        self._collapse_icon = icons.collapse()
+        self.expand_btn = components.icon_button(
+            self._expand_icon, "Expand graph", "Expand graph", beside=self.play_btn)
+        self.expand_btn.setCheckable(True)
+        self.expand_btn.clicked.connect(self.toggle_expanded)
+        row.addWidget(self.expand_btn)
+
         self.menu_btn = components.more_button(
             "Move, open folder, or delete this recording",
             f"Actions for {title_text}", self._fill_menu, beside=self.play_btn)
@@ -124,6 +134,10 @@ class RecordingCard(QFrame):
         self.play_btn.setAccessibleName(
             f"{title_text}, {duration_text(length)}" if length else title_text)
         return row
+
+    def buttons(self):
+        """In Tab order."""
+        return (self.play_btn, self.expand_btn, self.menu_btn)
 
     def _fill_menu(self, menu):
         self.picked.emit(self)
@@ -147,6 +161,7 @@ class RecordingCard(QFrame):
             graph.deleteLater()
             self._detection_note.setVisible(False)
             self.play_btn.setEnabled(False)
+            self.expand_btn.setEnabled(False)
             # The name, not the date: it's the file to go and look at
             name = os.path.basename(self.wav_path)
             self._placeholder.setText(f"Can't read {name}\n{_unreadable(problem)}")
@@ -198,10 +213,14 @@ class RecordingCard(QFrame):
 
     def toggle_expanded(self):
         self._expanded = not self._expanded
+        self.expand_btn.setChecked(self._expanded)
+        self.expand_btn.setIcon(self._collapse_icon if self._expanded else self._expand_icon)
+        self.expand_btn.setToolTip("Collapse graph" if self._expanded else "Expand graph")
         self.build_audio_graph()
         if self.audio_graph is not None:
             self.audio_graph.setFixedHeight(self._audio_graph_height())
         self.picked.emit(self)
+        self.resized.emit(self)
 
     def playable(self):
         self.build_audio_graph()
