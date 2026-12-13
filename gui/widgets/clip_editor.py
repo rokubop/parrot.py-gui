@@ -257,17 +257,18 @@ class ClipEditorWidget(QWidget):
     def add_view_options(self, bar, enabled=lambda: True):
         """This clip's display options, into the view bar its screen shows."""
         bar.add_choice(
-            [("Waveform", "S", GRAPH_DISPLAY_WAVEFORM),
-             ("Spectrogram", "S", GRAPH_DISPLAY_SPECTROGRAM)],
-            self.graph_display, self.set_graph_display, enabled)
+            [("Waveform", GRAPH_DISPLAY_WAVEFORM),
+             ("Spectrogram", GRAPH_DISPLAY_SPECTROGRAM)],
+            self.graph_display, self.set_graph_display, enabled, key="S")
         # Spectrograms are always scaled to the loudest bin.
-        bar.add_toggle("Normalize", "N", self.normalized, self.toggle_normalize,
-                       lambda: enabled() and self._graph_display == GRAPH_DISPLAY_WAVEFORM)
-        bar.add_toggle("Detection", "D",
-                       self.regions_visible, self.toggle_regions, enabled)
+        bar.add_toggle("Normalize", self.normalized, self.toggle_normalize,
+                       lambda: enabled() and self._graph_display == GRAPH_DISPLAY_WAVEFORM,
+                       key="N")
+        bar.add_toggle("Detection",
+                       self.regions_visible, self.toggle_regions, enabled, key="D")
         if self._show_levels:
-            bar.add_toggle("Levels", "L", self.levels_visible,
-                           self.toggle_levels, enabled)
+            bar.add_toggle("Levels", self.levels_visible,
+                           self.toggle_levels, enabled, key="L")
 
     def keybinding_hint(self):
         levels = "  ·  L levels" if self._show_levels else ""

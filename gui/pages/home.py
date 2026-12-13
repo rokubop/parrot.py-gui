@@ -157,6 +157,7 @@ class HomePage(QWidget):
 
         # deferred so the window paints before the first scan of the data dir
         QTimer.singleShot(0, self._refresh)
+        self.app_state.recordings_changed.connect(self._refresh)
 
     # ---- ui --------------------------------------------------------------
 
@@ -360,7 +361,9 @@ class HomePage(QWidget):
     # ---- content ----------------------------------------------------------
 
     def _refresh(self):
-        labels = self.app_state.get_sound_labels()
+        # A sound made with New sound has no recordings yet
+        labels = [label for label in self.app_state.get_sound_labels()
+                  if self.app_state.get_recordings_for_label(label)]
         model_names = self.app_state.get_model_names()
         t = theme.colors()
         self.import_panel.setVisible(self._import_card_due())

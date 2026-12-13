@@ -10,7 +10,7 @@ All of them run ``process_wav_file`` (slow) off the UI thread:
   (destructive), then re-detect. The waveform and detection both update because
   both are derived from the rewritten file.
 
-All three cover every mic file of a take (``library_ops.take_group``), not just
+All three cover every mic file of a take (``recordings.get_recording_wavs``), not just
 the one on screen. A take whose mics disagree about where the sounds are trains
 on contradictions, and nothing downstream would show you which file is the odd
 one out.
@@ -22,6 +22,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from lib.stream_processing import process_wav_file, CURRENT_VERSION
 from gui.services import library_ops
+from lib import recordings
 
 
 def _paths(wav_path):
@@ -163,7 +164,7 @@ class _GroupDetectWorker(QThread):
         # None keeps the take's own. A new one is written to every mic's
         # metadata first, because that is what re-detection reads.
         self.strategy = strategy
-        self.group = library_ops.take_group(wav_path)
+        self.group = recordings.get_recording_wavs(wav_path)
 
     def _one(self, wav_path):
         raise NotImplementedError
@@ -233,7 +234,7 @@ class TrimWorker(QThread):
         self.wav_path = wav_path
         self.label = label
         self.ranges = ranges  # list of (start_s, end_s)
-        self.group = library_ops.take_group(wav_path)
+        self.group = recordings.get_recording_wavs(wav_path)
 
     def run(self):
         written = False

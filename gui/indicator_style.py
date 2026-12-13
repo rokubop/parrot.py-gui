@@ -1,25 +1,9 @@
-"""Check boxes and radio buttons that can be seen.
+"""Draws the box of every check box, checkable tree row and radio button in the
+app, in the theme's colours. Qt's own Fusion look drew them too dark to see on
+our background. Installed once, in app.py.
 
-Fusion derives its indicator from the palette, which here rendered #3c434f on
-#23272e - 1.5:1, well under the 3:1 non-text contrast rule. Restyling the
-indicator in QSS is the wrong fix: setting any `::indicator` property makes
-Qt take the stylesheet path for the whole control, and a stylesheet indicator
-draws no tick unless handed an image file. So the box is painted here - one
-primitive, over Fusion.
-
-Colours come from `theme.colors()` at paint time, so a live theme switch is
-picked up without reinstalling anything.
-
-  state       box            border               mark
-  unchecked   base           control_border 4.8   -
-  hover       base           text          11.5   -
-  checked     accent         accent               accent_text 9.4
-  partial     accent         accent               accent_text (dash)
-  disabled    disabled_bg    border               disabled_text
-
-Covers item views too: a checkable row in a tree draws through the same
-primitive.
-"""
+Not done in the stylesheet: styling `::indicator` loses the tick unless it's an
+image file."""
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QProxyStyle, QStyle, QStyleFactory
@@ -29,8 +13,7 @@ from gui import theme
 _PE = QStyle.PrimitiveElement
 _SF = QStyle.StateFlag
 
-# The tick, in fractions of the box - so it scales with whatever rect Qt hands
-# us (a widget checkbox and a tree row's indicator are not the same size).
+# The tick, in fractions of the box
 _TICK = ((0.24, 0.54), (0.43, 0.72), (0.76, 0.30))
 
 

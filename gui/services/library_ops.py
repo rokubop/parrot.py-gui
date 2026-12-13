@@ -1,25 +1,6 @@
-"""Filesystem operations for sounds, recordings, and models.
-
-Pure, Qt-free functions that mutate the on-disk library under
-``data/recordings/`` and ``data/models/``. They raise ``LibraryOpError`` on
-invalid input or conflicts so callers can surface a clean message. Slow audio
-reprocessing (re-segmentation, trimming) lives in workers, not here - these are
-all fast metadata/file moves.
-
-On-disk layout (one sound label):
-    data/recordings/<label>/source/<base>.wav
-    data/recordings/<label>/segments/<base>.v<VERSION>.srt   (auto)
-    data/recordings/<label>/segments/<base>.MANUAL.srt        (manual override)
-    data/recordings/<label>/segments/<base>_thresholds.txt    (threshold I/O)
-    data/recordings/<label>/segments/<base>_comparison.wav    (debug output)
-    data/recordings/<label>/segments/<base>_metadata.json     (mic, detection settings)
-
-A model:
-    data/models/<name>.pkl
-    data/models/<name>.pkl_<i>-weights.pth.tar
-    data/models/<name>.pkl_<i>-BEST-weights.pth.tar
-"""
-import functools
+"""Words lib's refusals and file errors for the GUI, and opens folders. Also
+a take's metadata, mic summaries, and model edits."""
+import contextlib
 import json
 import os
 import sys
@@ -28,47 +9,67 @@ import subprocess
 
 from config.config import RECORDINGS_FOLDER
 from lib import models, recordings
-from lib.recordings import get_label_dir, relabel_segment_files, InvalidLabel
+from lib.recordings import InvalidName, get_label_dir
 
 
 class LibraryOpError(Exception):
-    """A user-facing problem performing a library operation."""
+    """A user-facing problem performing a library operation. refused: lib said
+    no before touching any file."""
 
-
-def _os_errors(op):
-    """An OSError as a LibraryOpError, e.g. a file Windows has locked. Callers
-    catch only LibraryOpError, and an exception escaping a Qt slot aborts."""
-    @functools.wraps(op)
-    def run(*args, **kwargs):
-        try:
-            return op(*args, **kwargs)
-        except OSError as exc:
-            raise LibraryOpError(f"{exc.strerror or exc}: {exc.filename or ''}".rstrip(": ")) from exc
-        except UnicodeError as exc:   # a name the platform's encoding can't write
-            raise LibraryOpError(f"Couldn't write that name: {exc.reason}") from exc
-    return run
+    def __init__(self, message, refused=False):
+        super().__init__(message)
+        self.refused = refused
 
 
 _INVALID_NAME_TEXT = {
-    InvalidLabel.EMPTY: "Please enter a {kind}.",
-    InvalidLabel.ILLEGAL_CHARACTER: "A {kind} can't contain any of: < > : \" / \\ | ? * =",
-    InvalidLabel.STARTS_WITH_DOT: "A {kind} can't start with a dot.",
+    InvalidName.EMPTY: "Please enter a {kind} name.",
+    InvalidName.ILLEGAL_CHARACTER: "A {kind} name can't contain any of: < > : \" / \\ | ? * =",
+    InvalidName.STARTS_WITH_DOT: "A {kind} name can't start with a dot.",
+    InvalidName.ENDS_WITH_DOT: "A {kind} name can't end with a dot.",
+    InvalidName.ONLY_DIGITS: "A {kind} name can't be only digits.",
+    InvalidName.RESERVED: "'{name}' is reserved for the gaps between sounds.",
+    InvalidName.UNWRITABLE: "'{name}' has characters this computer can't write into srt files.",
+    InvalidName.CONTAINS: "A {kind} name can't contain “{name}”.",
+    InvalidName.PREFIX: "That sound has a recording named '{name}', too close for training to tell their detection files apart.",
+    InvalidName.EXISTS: "A {kind} called '{name}' already exists.",
+    InvalidName.MISSING: "{Kind} '{name}' no longer exists.",
 }
 
 
-def sanitize_name(name, *, kind="name"):
-    """Validate and normalize a user-entered sound/model/recording name.
-
-    Returns the trimmed name, or raises ``LibraryOpError``. One rule for all
-    three: lib's ``clean_label``, worded here.
-    """
+@contextlib.contextmanager
+def user_facing_errors():
+    """Raises lib's refusals and OSError as LibraryOpError, e.g. a file Windows
+    has locked. Callers catch only LibraryOpError, and an exception escaping a
+    Qt slot kills the app."""
     try:
-        return recordings.clean_label(name)
-    except InvalidLabel as exc:
-        raise LibraryOpError(_INVALID_NAME_TEXT[exc.reason].format(kind=kind)) from None
+        yield
+    except InvalidName as exc:
+        raise LibraryOpError(_INVALID_NAME_TEXT[exc.reason].format(
+            kind=exc.kind, Kind=exc.kind.capitalize(), name=exc.name),
+            # Gone from disk: the list is what's out of date
+            refused=exc.reason != InvalidName.MISSING) from None
+    except OSError as exc:
+        raise LibraryOpError(f"{exc.strerror or exc}: {exc.filename or ''}".rstrip(": ")) from exc
+    except UnicodeError as exc:   # a name the platform's encoding can't write
+        raise LibraryOpError(f"Couldn't write that name: {exc.reason}") from exc
 
 
-# ---- path helpers ------------------------------------------------------
+# What makes a model's name a bad file name. clean_name's other rules are about
+# srts, which a model doesn't have
+_FILE_NAME_RULES = (InvalidName.EMPTY, InvalidName.ILLEGAL_CHARACTER,
+                    InvalidName.STARTS_WITH_DOT)
+
+
+def sanitize_name(name, *, kind):
+    """``name`` trimmed, or LibraryOpError. kind: "sound" or "model"."""
+    try:
+        return recordings.clean_name(name)
+    except InvalidName as exc:
+        if kind != recordings.SOUND and exc.reason not in _FILE_NAME_RULES:
+            return (name or "").strip()
+        raise LibraryOpError(_INVALID_NAME_TEXT[exc.reason].format(
+            kind=kind, Kind=kind.capitalize(), name=exc.name), refused=True) from None
+
 
 def source_dir(label):
     return os.path.join(RECORDINGS_FOLDER, label, "source")
@@ -91,96 +92,6 @@ def recording_label(wav_path):
     """The sound label a recording belongs to, from its path
     (.../<label>/source/<base>.wav)."""
     return os.path.basename(os.path.dirname(os.path.dirname(wav_path)))
-
-
-# ---- sound (label) operations -----------------------------------------
-
-@_os_errors
-def create_sound(name):
-    """Create an empty sound label (source/ + segments/). Returns the label."""
-    label = sanitize_name(name, kind="sound name")
-    try:
-        return recordings.create_label(label)
-    except InvalidLabel:
-        raise LibraryOpError(f"A sound called '{label}' already exists.") from None
-
-
-@_os_errors
-def rename_sound(old, new):
-    """Rename a sound label directory. Returns the new label."""
-    new_label = sanitize_name(new, kind="sound name")
-    if not sound_exists(old):
-        raise LibraryOpError(f"Sound '{old}' no longer exists.")
-    if new_label == old:
-        return old
-    # A case-only rename finds itself on Windows and macOS
-    if sound_exists(new_label) and not os.path.samefile(get_label_dir(old),
-                                                        get_label_dir(new_label)):
-        raise LibraryOpError(f"A sound called '{new_label}' already exists.")
-    os.rename(get_label_dir(old), get_label_dir(new_label))
-    _relabel_sound(old, new_label)
-    return new_label
-
-
-@_os_errors
-def clone_sound(src, new):
-    """Copy a sound label (all recordings + segments) to a new label."""
-    new_label = sanitize_name(new, kind="sound name")
-    if not sound_exists(src):
-        raise LibraryOpError(f"Sound '{src}' no longer exists.")
-    if sound_exists(new_label):
-        raise LibraryOpError(f"A sound called '{new_label}' already exists.")
-    shutil.copytree(get_label_dir(src), get_label_dir(new_label))
-    _relabel_sound(src, new_label)
-    return new_label
-
-
-def _relabel_sound(old, new_label):
-    seg = segments_dir(new_label)
-    if os.path.isdir(seg):
-        relabel_segment_files([os.path.join(seg, f) for f in os.listdir(seg)], old, new_label)
-
-
-@_os_errors
-def delete_sound(label):
-    """Delete a sound label and everything under it. Destructive."""
-    if not sound_exists(label):
-        raise LibraryOpError(f"Sound '{label}' no longer exists.")
-    shutil.rmtree(get_label_dir(label))
-
-
-def sound_recording_count(label):
-    src = source_dir(label)
-    if not os.path.isdir(src):
-        return 0
-    return len([f for f in os.listdir(src) if f.lower().endswith(".wav")])
-
-
-# ---- recording operations ---------------------------------------------
-
-# Every file of one recording, so delete and rename orphan nothing
-recording_sibling_files = recordings.get_recording_files
-
-
-def take_group(wav_path):
-    """Every mic's wav for one take, the given one first.
-
-    The shared time_string in ``mici_<n>__<time_string>.wav`` is the only link.
-    Single-mic takes return themselves, so a take is always a group. Rewriting a
-    take's audio must cover all of them or the files end up different lengths.
-    """
-    base = recording_base(wav_path)
-    source = os.path.dirname(wav_path)
-    if not base.startswith("mici_") or "__" not in base or not os.path.isdir(source):
-        return [wav_path]
-    time_string = base.split("__", 1)[1]
-    group = [wav_path]
-    for f in sorted(os.listdir(source)):
-        if not f.lower().endswith(".wav") or f[:-4] == base:
-            continue
-        if f.startswith("mici_") and f[:-4].split("__", 1)[-1] == time_string:
-            group.append(os.path.join(source, f))
-    return group
 
 
 METADATA_VERSION = 1
@@ -288,55 +199,12 @@ def describe_mics(summary):
     return shown
 
 
-@_os_errors
-def delete_recording(wav_path):
-    """Delete a recording's wav and all its segment artifacts. Destructive."""
-    if not recordings.delete_recording(wav_path):
-        raise LibraryOpError("This recording no longer exists.")
-
-
-@_os_errors
-def rename_recording(wav_path, new_base):
-    """Rename a recording (wav + every segment sibling) to a new base stem.
-    Returns the new wav path."""
-    new_base = sanitize_name(new_base, kind="recording name")
-    label = recording_label(wav_path)
-    old_base = recording_base(wav_path)
-    if new_base == old_base:
-        return wav_path
-    new_wav = os.path.join(source_dir(label), new_base + ".wav")
-    if os.path.exists(new_wav) and not os.path.samefile(wav_path, new_wav):
-        raise LibraryOpError(f"A recording called '{new_base}' already exists.")
-    for f in recording_sibling_files(wav_path):
-        directory = os.path.dirname(f)
-        renamed = os.path.basename(f).replace(old_base, new_base, 1)
-        os.rename(f, os.path.join(directory, renamed))
-    return new_wav
-
-
-@_os_errors
-def move_recording(wav_path, dest_label):
-    """Move a recording (wav + segment siblings) into another sound label.
-    Returns the new wav path."""
-    if not sound_exists(dest_label):
-        raise LibraryOpError(f"Sound '{dest_label}' no longer exists.")
-    base = recording_base(wav_path)
-    dest_src = source_dir(dest_label)
-    dest_seg = segments_dir(dest_label)
-    os.makedirs(dest_src, exist_ok=True)
-    os.makedirs(dest_seg, exist_ok=True)
-    new_wav = os.path.join(dest_src, base + ".wav")
-    if os.path.exists(new_wav):
-        raise LibraryOpError(
-            f"'{dest_label}' already has a recording called '{base}'.")
-    old_label = recording_label(wav_path)
-    moved = []
-    for f in recording_sibling_files(wav_path):
-        name = os.path.basename(f)
-        dest = dest_src if name.lower().endswith(".wav") else dest_seg
-        moved.append(shutil.move(f, os.path.join(dest, name)))
-    relabel_segment_files(moved, old_label, dest_label)
-    return new_wav
+def delete_wav(wav_path):
+    """One mic's wav and its segment files: the record screen's own files
+    mid-take. A whole recording goes through AppState.delete_recording."""
+    with user_facing_errors():
+        if not recordings.delete_wav(wav_path):
+            raise LibraryOpError("This recording no longer exists.")
 
 
 def recordings_since(label, when):
@@ -366,8 +234,6 @@ def recordings_since(label, when):
     return count, newest
 
 
-# ---- model operations -------------------------------------------------
-
 def delete_model(name):
     """Delete a model's pkl and all weight files. Destructive."""
     if not models.delete_model(name):
@@ -376,7 +242,7 @@ def delete_model(name):
 
 def rename_model(old, new):
     """Rename a model (pkl + all weight files). Returns the new name."""
-    new_name = sanitize_name(new, kind="model name")
+    new_name = sanitize_name(new, kind="model")
     if not models.model_exists(old):
         raise LibraryOpError(f"Model '{old}' no longer exists.")
     if new_name == old:
@@ -389,7 +255,7 @@ def rename_model(old, new):
 
 def clone_model(old, new):
     """Copy a model (pkl + all weight files) to a new name. Returns it."""
-    new_name = sanitize_name(new, kind="model name")
+    new_name = sanitize_name(new, kind="model")
     if not models.model_exists(old):
         raise LibraryOpError(f"Model '{old}' no longer exists.")
     if models.model_exists(new_name):
@@ -397,8 +263,6 @@ def clone_model(old, new):
     models.clone_model(old, new_name)
     return new_name
 
-
-# ---- reveal in OS file manager ----------------------------------------
 
 def open_in_file_manager(path):
     """Open ``path`` (a directory, or the folder containing a file) in the
@@ -423,5 +287,5 @@ def open_in_file_manager(path):
                 raise LibraryOpError("No file manager found to open the folder.")
     except LibraryOpError:
         raise
-    except Exception as exc:  # pragma: no cover - platform dependent
+    except Exception as exc:
         raise LibraryOpError(f"Couldn't open the folder: {exc}")

@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
 from gui import components, theme
 from gui.widgets.clip_editor import ClipEditorWidget
 from gui.widgets.detection_panel import DetectionPanel
-from gui.widgets.view_bar import ViewBar
+from gui.widgets.view_options import ViewOptions
 from gui.widgets.elided_label import ElidedLabel
 from gui.services import library_ops
 from gui.services.undo import UndoHistory
@@ -95,9 +95,9 @@ class EditRecordingView(QWidget):
         self.editor.history_changed.connect(self._update_title)
         root.addWidget(self.editor, 1)
         # Right of the toolbar above the audio, beside what it changes.
-        self.view_bar = ViewBar()
-        self.editor.add_view_options(self.view_bar)
-        self.editor.toolbar_layout.addWidget(self.view_bar)
+        self.view_options = ViewOptions()
+        self.editor.add_view_options(self.view_options)
+        self.editor.toolbar_layout.addWidget(self.view_options)
 
         # Keybindings are shown in the window status bar (see keybinding_hint()).
         # WindowShortcut: active whenever this (visible) view is focused, so a key
@@ -176,7 +176,7 @@ class EditRecordingView(QWidget):
         """A key that changes the view, then the view bar showing it."""
         def run():
             slot()
-            self.view_bar.sync()
+            self.view_options.sync()
         return run
 
     def _on_save(self):
@@ -282,4 +282,4 @@ class EditRecordingView(QWidget):
         self.editor.refresh_theme()
         self.detection.refresh_theme()
         components.refresh_primary(self.save_btn)
-        self.view_bar.refresh_theme()
+        self.view_options.refresh_theme()

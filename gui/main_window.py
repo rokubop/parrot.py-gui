@@ -133,6 +133,8 @@ class MainWindow(QMainWindow):
         self.status_bar.addPermanentWidget(self.training_chip)
         self.keys_label = ElidedLabel("")
         self.keys_label.setStyleSheet(f"color: {theme.colors()['text_dim']}; padding-right: 8px;")
+        # Clipped rather than holding the window wider than its minimum
+        self.keys_label.setMinimumWidth(1)
         self.status_bar.addPermanentWidget(self.keys_label, 1)
         self._wire_keybindings(self.sounds_page)
         self._refresh_keys_label()

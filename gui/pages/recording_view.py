@@ -25,7 +25,7 @@ from config.config import RATE, MS_PER_FRAME, TWO_PASS_DETECTION
 from gui import components, icons, theme
 from gui.services import audio_devices
 from gui.widgets.waveform import WaveformWidget
-from gui.widgets.view_bar import ViewBar
+from gui.widgets.view_options import ViewOptions
 from gui.widgets.audio_menu import MicPicker
 from gui.widgets.elided_label import ElidedLabel
 from gui.widgets.audio_graph import GRAPH_DISPLAY_SPECTROGRAM, GRAPH_DISPLAY_WAVEFORM
@@ -189,7 +189,7 @@ class RecordingView(QWidget):
         self.title.setStyleSheet(components.heading_style("title"))
         top.addWidget(self.title, 1)
         # Filled in once the editor exists, below.
-        self.view_bar = ViewBar()
+        self.view_options = ViewOptions()
         # The take is written as it records, so Back and Finish both keep it.
         # Said here, or Back reads as "and lose it".
         self.saved_label = QLabel("✓ Saved")
@@ -258,7 +258,7 @@ class RecordingView(QWidget):
         # in Edit; the spacer holds the view options right while it's hidden.
         content_bar.addWidget(self.editor.toolbar, 1)
         content_bar.addStretch()
-        content_bar.addWidget(self.view_bar)
+        content_bar.addWidget(self.view_options)
         self._add_view_options()
         # The same panel Sounds -> Edit uses. Pause is when you can still see
         # what detection missed and record it again, so it belongs here too.
@@ -749,7 +749,7 @@ class RecordingView(QWidget):
         had_focus = self._focus_inside()
         self._state = state
         # Waveform, spectrogram and normalize only apply to a take.
-        self.view_bar.sync()
+        self.view_options.sync()
         self._sync_mic_area()
         text, color, ind_text, ind_color, trace = self._STATES[state]
         icon = self._STATE_ICONS[state]
@@ -829,30 +829,30 @@ class RecordingView(QWidget):
     def _add_view_options(self):
         """Waveform, spectrogram and normalize need a take; detection and
         levels act on whichever pane is showing, live or the take."""
-        m, ed = self.view_bar, self.editor
+        m, ed = self.view_options, self.editor
         reviewing = lambda: self._state == "review"
         # The take's own options are hidden while recording, not greyed: the
         # live view has nothing they could switch to.
-        m.add_choice([("Waveform", "S", GRAPH_DISPLAY_WAVEFORM),
-                      ("Spectrogram", "S", GRAPH_DISPLAY_SPECTROGRAM)],
+        m.add_choice([("Waveform", GRAPH_DISPLAY_WAVEFORM),
+                      ("Spectrogram", GRAPH_DISPLAY_SPECTROGRAM)],
                      ed.graph_display, ed.set_graph_display, reviewing,
-                     shown=reviewing)
-        m.add_toggle("Normalize", "N", ed.normalized, ed.toggle_normalize,
+                     key="S", shown=reviewing)
+        m.add_toggle("Normalize", ed.normalized, ed.toggle_normalize,
                      lambda: ed.graph_display() == GRAPH_DISPLAY_WAVEFORM,
-                     shown=reviewing)
-        m.add_toggle("Detection", "D",
+                     key="N", shown=reviewing)
+        m.add_toggle("Detection",
                      self.waveform.detection_visible, self._toggle_detection,
-                     shown=reviewing)
+                     key="D", shown=reviewing)
         # D and L still work while recording; only the checkboxes wait.
-        m.add_toggle("Levels", "L",
+        m.add_toggle("Levels",
                      lambda: ed.levels_visible() if reviewing() else self.live.lane_visible(),
-                     self._toggle_levels, shown=reviewing)
+                     self._toggle_levels, key="L", shown=reviewing)
 
     def _synced(self, slot):
         """A key that changes the view, then the view bar showing it."""
         def run():
             result = slot()
-            self.view_bar.sync()
+            self.view_options.sync()
             return result if result is not None else True
         return run
 
@@ -890,7 +890,7 @@ class RecordingView(QWidget):
         if self._new_mode and self._take_wav is None:
             try:
                 label = library_ops.sanitize_name(self.name_input.text(),
-                                                  kind="sound name")
+                                                  kind="sound")
             except library_ops.LibraryOpError as exc:
                 QMessageBox.warning(self, "Name needed", str(exc))
                 return None
@@ -1067,13 +1067,13 @@ class RecordingView(QWidget):
                 confirm_label="Delete take"):
             return
         try:
-            library_ops.delete_recording(self._take_wav)
+            library_ops.delete_wav(self._take_wav)
         except library_ops.LibraryOpError as exc:
             QMessageBox.warning(self, "Couldn't delete the take", str(exc))
             return
         for take in self._extra_takes.values():
             try:
-                library_ops.delete_recording(take["wav"])
+                library_ops.delete_wav(take["wav"])
             except library_ops.LibraryOpError:
                 pass
         self.history.clear()
@@ -1146,7 +1146,7 @@ class RecordingView(QWidget):
         for seg in self._extra_appends:
             self._extra_seg_workers.remove(seg)
             try:
-                library_ops.delete_recording(seg.source_wav)
+                library_ops.delete_wav(seg.source_wav)
             except library_ops.LibraryOpError:
                 pass
             seg.deleteLater()
@@ -1186,7 +1186,7 @@ class RecordingView(QWidget):
             # As _on_empty_segment: an extra that caught something has no take
             for take in self._extra_takes.values():
                 try:
-                    library_ops.delete_recording(take["wav"])
+                    library_ops.delete_wav(take["wav"])
                 except library_ops.LibraryOpError:
                     pass
             self._extra_takes = {}
@@ -1225,7 +1225,7 @@ class RecordingView(QWidget):
         self._extras_discarded = True
         for take in self._extra_takes.values():
             try:
-                library_ops.delete_recording(take["wav"])
+                library_ops.delete_wav(take["wav"])
             except library_ops.LibraryOpError:
                 pass
         self._extra_takes = {}
@@ -1255,7 +1255,7 @@ class RecordingView(QWidget):
             return
         if self._extras_discarded:
             try:
-                library_ops.delete_recording(seg_wav)
+                library_ops.delete_wav(seg_wav)
             except library_ops.LibraryOpError:
                 pass
             return
@@ -1264,7 +1264,7 @@ class RecordingView(QWidget):
             # Missed the take's start: alone it would begin mid-take and sit
             # outside its group
             try:
-                library_ops.delete_recording(seg_wav)
+                library_ops.delete_wav(seg_wav)
             except library_ops.LibraryOpError:
                 pass
             return
@@ -1288,7 +1288,7 @@ class RecordingView(QWidget):
     def _on_extra_appended(self, seg, mic, source_wav, srt_path):
         self._finish_extra_seg_worker(seg)
         try:
-            library_ops.delete_recording(source_wav)
+            library_ops.delete_wav(source_wav)
         except library_ops.LibraryOpError:
             pass
         if mic in self._extra_takes:
@@ -1298,7 +1298,7 @@ class RecordingView(QWidget):
     def _on_extra_append_failed(self, seg, grown, source_wav):
         if grown:   # in the take already, as for the main mic
             try:
-                library_ops.delete_recording(source_wav)
+                library_ops.delete_wav(source_wav)
             except library_ops.LibraryOpError:
                 pass
         self._finish_extra_seg_worker(seg)
@@ -1329,7 +1329,7 @@ class RecordingView(QWidget):
     def _on_appended(self, source_wav, srt_path):
         self._finish_seg_worker()
         try:
-            library_ops.delete_recording(source_wav)
+            library_ops.delete_wav(source_wav)
         except library_ops.LibraryOpError:
             pass
         self._take_srt = srt_path
@@ -1342,7 +1342,7 @@ class RecordingView(QWidget):
             # The audio is in the take; only re-detection failed. Ctrl+Z
             # still undoes the resume, and the segment is a duplicate now.
             try:
-                library_ops.delete_recording(source_wav)
+                library_ops.delete_wav(source_wav)
             except library_ops.LibraryOpError:
                 pass
             note = "The audio was added, but its detection may be out of date."
@@ -1525,7 +1525,7 @@ class RecordingView(QWidget):
             # Its handler is gone, so the discard it would have done is here
             if self._extras_discarded and w.isFinished() and os.path.isfile(w.wav_path):
                 try:
-                    library_ops.delete_recording(w.wav_path)
+                    library_ops.delete_wav(w.wav_path)
                 except library_ops.LibraryOpError:
                     pass
             self._retire(w)
@@ -1559,7 +1559,7 @@ class RecordingView(QWidget):
         self.editor.refresh_theme()
         self.detection.refresh_theme()
         self.waveform.refresh_theme()
-        self.view_bar.refresh_theme()
+        self.view_options.refresh_theme()
         self.start_over_btn.setIcon(icons.restart())
         self.saved_label.setStyleSheet(f"color: {theme.colors()['ok']};")
         components.refresh_primary(self.finish_btn)

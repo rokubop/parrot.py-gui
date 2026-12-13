@@ -13,7 +13,7 @@ import os
 import shutil
 import tempfile
 
-from gui.services import library_ops
+from lib import recordings
 
 
 class UndoHistory:
@@ -41,10 +41,7 @@ class UndoHistory:
     def _files(self):
         """Every file the take owns, across every mic. Restoring only the one on
         screen would leave the desync the cut avoided."""
-        files = []
-        for wav in library_ops.take_group(self.wav_path):
-            files.extend(library_ops.recording_sibling_files(wav))
-        return files
+        return recordings.get_recording_files(self.wav_path)
 
     def _capture(self):
         self._ensure_root()

@@ -6,10 +6,10 @@ Imports nothing from ``pages/`` or ``widgets/``, so anything may import it.
 Colours and sizes come from ``theme``; nothing here hardcodes a hex or a px.
 """
 from PyQt6.QtCore import QSize, Qt
-from PyQt6.QtWidgets import (QFormLayout, QFrame, QLabel, QPushButton, QToolButton,
-                             QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QFormLayout, QFrame, QLabel, QMenu, QPushButton,
+                             QToolButton, QVBoxLayout, QWidget)
 
-from gui import theme
+from gui import icons, theme
 
 
 # ---- text ---------------------------------------------------------------
@@ -434,15 +434,8 @@ def options_form(parent):
 
 
 def more_button(tooltip, accessible_name, fill, beside=None):
-    """⋯ for a menu of further actions. Borderless, with a hover fill: it is
-    the overflow, not a peer of the buttons beside it. Takes the height of
-    ``beside``, or of a plain text button, so it lines up with its row.
-
-    ``fill(menu)`` adds the items each time it opens. The menu is the button's
-    own (setMenu), not exec'd at a point: only then does Qt know the button
-    opened it, so clicking the button again closes it instead of reopening."""
-    from PyQt6.QtWidgets import QMenu
-    from gui import icons     # icons imports theme; keep this module light
+    """setMenu, not exec() at a point: otherwise clicking the button again
+    reopens the menu instead of closing it."""
     btn = QPushButton()
     btn.setObjectName("moreButton")
     btn.setIcon(icons.dots())

@@ -1179,7 +1179,7 @@ class TrainView(QWidget):
         # Otherwise a name that sanitises down onto an existing one passes here
         # and only gets caught after the click.
         try:
-            name = library_ops.sanitize_name(name, kind="model name")
+            name = library_ops.sanitize_name(name, kind="model")
         except library_ops.LibraryOpError as exc:
             self._set_readiness(str(exc), _bad())
             self.train_btn.setEnabled(False)
@@ -1270,7 +1270,7 @@ class TrainView(QWidget):
         name = self.name_input.text().strip()
         selected = self.checked_labels()
         try:
-            name = library_ops.sanitize_name(name, kind="model name")
+            name = library_ops.sanitize_name(name, kind="model")
         except library_ops.LibraryOpError as exc:
             self._set_readiness(str(exc), _bad())
             return

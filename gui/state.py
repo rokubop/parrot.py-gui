@@ -44,7 +44,8 @@ class AppState(QObject):
         return recordings.get_labels()
 
     def get_recordings_for_label(self, label):
-        return recordings.get_recordings(label)
+        """One per recording, however many mics recorded it"""
+        return recordings.one_per_recording(recordings.get_recordings(label))
 
     def get_label_duration_ms(self, label):
         """Cached: it parses every srt the label has."""
@@ -123,9 +124,6 @@ class AppState(QObject):
         """True if no recordings AND no models exist."""
         return len(self.get_sound_labels()) == 0 and len(self.get_model_names()) == 0
 
-    def _invalidate_duration_cache(self):
-        self._duration_cache.clear()
-
     def _invalidate_model_cache(self):
         self._model_details_cache.clear()
 
@@ -134,41 +132,40 @@ class AppState(QObject):
         self.recordings_changed.emit()
         self.models_changed.emit()
 
-    # ---- mutations (thin wrappers over library_ops + signal emit) -------
-    # Errors propagate as LibraryOpError for the caller to display.
+    def _invalidate_duration_cache(self):
+        self._duration_cache.clear()
+
+    def _edit(self, op, *args):
+        try:
+            with library_ops.user_facing_errors():
+                result = op(*args)
+        except library_ops.LibraryOpError as exc:
+            # One that stopped halfway has changed files already
+            if not exc.refused:
+                self.recordings_changed.emit()
+            raise
+        self.recordings_changed.emit()
+        return result
 
     def create_sound(self, name):
-        label = library_ops.create_sound(name)
-        self.recordings_changed.emit()
-        return label
+        return self._edit(recordings.create_label, name)
 
     def rename_sound(self, old, new):
-        label = library_ops.rename_sound(old, new)
-        self.recordings_changed.emit()
-        return label
+        return self._edit(recordings.rename_label, old, new)
 
-    def clone_sound(self, src, new):
-        label = library_ops.clone_sound(src, new)
-        self.recordings_changed.emit()
-        return label
+    def clone_sound(self, source, new):
+        return self._edit(recordings.clone_label, source, new)
 
     def delete_sound(self, label):
-        library_ops.delete_sound(label)
-        self.recordings_changed.emit()
+        self._edit(recordings.delete_label, label)
 
     def delete_recording(self, wav_path):
-        library_ops.delete_recording(wav_path)
-        self.recordings_changed.emit()
+        """Every mic's file of it, see recordings.get_recording_wavs"""
+        self._edit(recordings.delete_recording, wav_path)
 
-    def rename_recording(self, wav_path, new_base):
-        new_wav = library_ops.rename_recording(wav_path, new_base)
-        self.recordings_changed.emit()
-        return new_wav
-
-    def move_recording(self, wav_path, dest_label):
-        new_wav = library_ops.move_recording(wav_path, dest_label)
-        self.recordings_changed.emit()
-        return new_wav
+    def move_recording(self, wav_path, label):
+        """Every mic's file of it, see recordings.get_recording_wavs"""
+        return self._edit(recordings.move_recording, wav_path, label)
 
     def delete_model(self, name):
         library_ops.delete_model(name)

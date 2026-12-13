@@ -1,8 +1,6 @@
 import os
 from PyQt6.QtCore import Qt, QEvent, QTimer, QElapsedTimer, QSize, pyqtSignal
-from PyQt6.QtWidgets import (
-    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy
-)
+from PyQt6.QtWidgets import QFrame, QVBoxLayout, QHBoxLayout, QLabel, QSizePolicy, QPushButton
 from config.config import RATE
 from gui.widgets.audio_graph import AudioGraph, GRAPH_DISPLAY_WAVEFORM
 from gui.services import library_ops, playback, strategies
@@ -24,8 +22,7 @@ def _unreadable(exc):
 
 class RecordingCard(QFrame):
     """One recording: when it was made, how long it is, a waveform or
-    spectrogram with detection overlaid, and playback. Seeks, and zooms,
-    starts or expands from its controls."""
+    spectrogram with detection overlaid, playback, and Edit."""
 
     AUDIO_GRAPH_HEIGHT = 150
     AUDIO_GRAPH_EXPANDED_HEIGHT = 440
@@ -34,21 +31,29 @@ class RecordingCard(QFrame):
     playback_started = pyqtSignal(object)
     playback_failed = pyqtSignal(str)
     picked = pyqtSignal(object)
-    action = pyqtSignal(object, str)  # (card, action_name) for menu actions
+    action = pyqtSignal(object, str)
     range_selected = pyqtSignal(object)
+    resized = pyqtSignal(object)
 
-    def __init__(self, session_name, wav_path, srt_path, parent=None):
+    def __init__(self, name, label, wav_path, srt_path, mics=1, parent=None):
         super().__init__(parent)
         # The audio graph inside asks to grow even at a fixed height, so without
         # this a lone card soaks up the page's spare height around its title
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        self.label = label
         self.wav_path = wav_path
+        self.mics = mics
         self.srt_path = srt_path
-        self.session_name = session_name
-        self.label = library_ops.recording_label(wav_path)
-        self._expanded = False
+
+        t = theme.colors()
+        self._apply_border(False)
+
+        self.audio_graph = None
+        self._audio_graph_tried = False
+        self._graph_display = GRAPH_DISPLAY_WAVEFORM
+        self._normalized = False
         self._regions_visible = True
-        self._edit_enabled = True  # set False to hide the Edit button
+        self._expanded = False
 
         self._samples = None
         self._sample_rate = None
@@ -64,25 +69,107 @@ class RecordingCard(QFrame):
         self._playhead_timer.timeout.connect(self._tick)
         self._play_clock = QElapsedTimer()
 
-        self._apply_border(False)
-
-        # A placeholder until the Sounds page builds the audio graph
-        self.audio_graph = None
-        self._audio_graph_tried = False
-        self._graph_display = GRAPH_DISPLAY_WAVEFORM
-        self._normalized = False
-
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(10, 6, 10, 6)
         self._layout.setSpacing(4)
-        self._layout.addLayout(self._build_header(session_name))
+        self._layout.addLayout(self._build_header(name))
 
         self._placeholder = QLabel("…")
         self._placeholder.setFixedHeight(self.AUDIO_GRAPH_HEIGHT)
         self._placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._placeholder.setStyleSheet(
-            f"color: {theme.colors()['text_dim']}; border: none; background: transparent;")
+            f"color: {t['text_dim']}; border: none; background: transparent;")
         self._layout.addWidget(self._placeholder)
+
+    def _build_header(self, name):
+        row = QHBoxLayout()
+        t = theme.colors()
+        self._play_icon = icons.play()
+        self._pause_icon = icons.pause()
+        self.play_btn = QPushButton(self._play_icon, " Play")
+        self.play_btn.setIconSize(QSize(14, 14))
+        self.play_btn.setFixedWidth(90)
+        self.play_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.play_btn.setToolTip("Play or pause (Space)")
+        self.play_btn.clicked.connect(self.toggle_play)
+        self.play_btn.installEventFilter(self)
+        row.addWidget(self.play_btn)
+        self.edit_btn = QPushButton("Edit")
+        self.edit_btn.setToolTip("Edit this recording - trim, re-detect, append")
+        self.edit_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.edit_btn.clicked.connect(self._on_edit)
+        row.addWidget(self.edit_btn)
+        row.addSpacing(6)
+
+        # Example:
+        # name  = "mici_1__1693668038"
+        # title = "Sep 02, 2023, 10:20 AM", or the name if it has no timestamp
+        stamp = get_recorded_at(name)
+        title_text = recorded_at(stamp) if stamp else name
+        title = QLabel(title_text)
+        title.setStyleSheet(f"color: {t['text']}; font-weight: bold; border: none; background: transparent;")
+        row.addWidget(title)
+
+        length = wav_duration(self.wav_path)
+        meta_text = self._meta_text(length)
+        if meta_text:
+            meta = QLabel(meta_text)
+            meta.setStyleSheet(f"color: {t['text_dim']}; border: none; background: transparent;")
+            row.addWidget(meta)
+
+        # Otherwise a recording with no srt looks like one where nothing was detected
+        self._detection_note = QLabel("Not segmented yet")
+        self._detection_note.setStyleSheet(f"color: {t['text_dim']}; border: none; background: transparent;")
+        self._detection_note.setVisible(not self.srt_path)
+        row.addWidget(self._detection_note)
+
+        row.addStretch()
+
+        self.menu_btn = components.more_button(
+            "Move, open folder, or delete this recording",
+            f"Actions for {title_text}", self._fill_menu, beside=self.play_btn)
+        row.addWidget(self.menu_btn)
+
+        self.play_btn.setAccessibleName(
+            f"{title_text}, {duration_text(length)}" if length else title_text)
+        return row
+
+    def _on_edit(self):
+        self.picked.emit(self)
+        self.action.emit(self, "edit")
+
+    def _meta_text(self, length):
+        parts = [duration_text(length)] if length else []
+        if self.mics > 1:
+            parts.append(f"{self.mics} mics")
+        info = library_ops.read_metadata(self.wav_path) or {}
+        if info.get("mic_name"):
+            parts.append(info["mic_name"])
+        # Everything runs at 16 kHz by design, so the rate is worth showing
+        # only when a file departs from it (a few 48 kHz strays exist).
+        rate = info.get("sample_rate")
+        if rate and rate != RATE:
+            parts.append(f"{rate / 1000:g} kHz")
+        # Like the rate: the strategy is worth showing only when a take
+        # departs from the configured default.
+        strategy = info.get("strategy")
+        if strategy and strategy != strategies.CURRENT_DETECTION_STRATEGY:
+            parts.append(strategy)   # by its code name, as the Strategy box shows it
+        return "   ·   ".join(parts)
+
+    def _fill_menu(self, menu):
+        self.picked.emit(self)
+        expand_act = menu.addAction("Collapse" if self._expanded else "Expand")
+        expand_act.setEnabled(self.playable())
+        expand_act.triggered.connect(lambda: self.toggle_expanded())
+        menu.addSeparator()
+        for label, name in (("Move to another sound…", "move"),
+                            ("Open folder", "open")):
+            act = menu.addAction(label)
+            act.triggered.connect(lambda _checked=False, n=name: self.action.emit(self, n))
+        menu.addSeparator()
+        delete_act = menu.addAction("Delete recording")
+        delete_act.triggered.connect(lambda: self.action.emit(self, "delete"))
 
     def build_audio_graph(self):
         """Build it, or say the file can't be read. Runs once."""
@@ -90,8 +177,7 @@ class RecordingCard(QFrame):
             return
         self._audio_graph_tried = True
         graph = AudioGraph()
-        height = self.AUDIO_GRAPH_EXPANDED_HEIGHT if self._expanded else self.AUDIO_GRAPH_HEIGHT
-        graph.setFixedHeight(height)
+        graph.setFixedHeight(self._audio_graph_height())
         problem = graph.load(self.wav_path, self.srt_path, self.label)
         if problem:
             graph.deleteLater()
@@ -116,104 +202,8 @@ class RecordingCard(QFrame):
         self._placeholder.deleteLater()
         self._placeholder = None
 
-    def _icon_button(self, label, tooltip, slot):
-        # No fixed width: the global 16px button padding clipped short fixed-width
-        # labels. Let the button size to its text.
-        btn = QPushButton(label)
-        btn.setToolTip(tooltip)
-        btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        btn.clicked.connect(slot)
-        return btn
-
-    def _build_header(self, session_name):
-        row = QHBoxLayout()
-        t = theme.colors()
-        self._play_icon = icons.play()
-        self._pause_icon = icons.pause()
-        self.play_btn = QPushButton(self._play_icon, " Play")
-        self.play_btn.setIconSize(QSize(14, 14))
-        self.play_btn.setFixedWidth(90)
-        self.play_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.play_btn.setToolTip("Play or pause (Space)")
-        self.play_btn.clicked.connect(self.toggle_play)
-        self.play_btn.installEventFilter(self)
-        row.addWidget(self.play_btn)
-
-        # Play and Edit, then what the recording is, then the menu for the
-        # rest in the corner. Zoom / go-to-start / expand are keys (Z / Home / E).
-        if self._edit_enabled:
-            self.edit_btn = self._icon_button(
-                "Edit", "Edit this recording - trim, re-detect, append", self._on_edit)
-            row.addWidget(self.edit_btn)
-        row.addSpacing(6)
-
-        # When it was recorded, not "mici_0": the mic index is a filename
-        # disambiguator and tells the user nothing they can act on.
-        stamp = get_recorded_at(session_name)
-        title_text = recorded_at(stamp) if stamp else session_name
-        name = QLabel(title_text)
-        name.setStyleSheet(f"color: {t['text']}; font-weight: bold; border: none; background: transparent;")
-        row.addWidget(name)
-
-        length = wav_duration(self.wav_path)
-        meta_text = self._build_meta_text(length)
-        if meta_text:
-            meta = QLabel(meta_text)
-            meta.setStyleSheet(f"color: {t['text_dim']}; border: none; background: transparent;")
-            row.addWidget(meta)
-
-        # Otherwise a recording with no srt looks like one where nothing was detected
-        self._detection_note = QLabel("Not segmented yet")
-        self._detection_note.setStyleSheet(f"color: {t['text_dim']}; border: none; background: transparent;")
-        self._detection_note.setVisible(not self.srt_path)
-        row.addWidget(self._detection_note)
-
-        row.addStretch()
-
-        self.menu_btn = components.more_button(
-            "Rename, move, open folder, or delete this recording",
-            "Recording actions", self._fill_menu, beside=self.play_btn)
-        row.addWidget(self.menu_btn)
-
-        self.play_btn.setAccessibleName(
-            f"{title_text}, {duration_text(length)}" if length else title_text)
-        return row
-
-    def _on_edit(self):
-        self.picked.emit(self)
-        self.action.emit(self, "edit")
-
-    def _fill_menu(self, menu):
-        self.picked.emit(self)
-        for label, name in (("Rename…", "rename"),
-                            ("Move to another sound…", "move"),
-                            ("Open folder", "open")):
-            act = menu.addAction(label)
-            act.triggered.connect(lambda _checked=False, n=name: self.action.emit(self, n))
-        menu.addSeparator()
-        delete_act = menu.addAction("Delete recording")
-        delete_act.triggered.connect(lambda: self.action.emit(self, "delete"))
-
-    def _build_meta_text(self, length):
-        parts = []
-        if length:
-            parts.append(duration_text(length))
-        info = library_ops.read_metadata(self.wav_path) or {}
-        if info.get("mic_name"):
-            parts.append(info["mic_name"])
-        # Everything runs at 16 kHz by design, so the rate is worth showing
-        # only when a file departs from it (a few 48 kHz strays exist).
-        rate = info.get("sample_rate")
-        if rate and rate != RATE:
-            parts.append(f"{rate / 1000:g} kHz")
-        # Like the rate: the strategy is worth showing only when a take
-        # departs from the configured default.
-        strat = info.get("strategy")
-        if strat and strat != strategies.CURRENT_DETECTION_STRATEGY:
-            parts.append(strat)   # by its code name, as the Strategy box shows it
-        return "   ·   ".join(parts)
-
-    # ---- selection / graph display ------------------------------------
+    def _audio_graph_height(self):
+        return self.AUDIO_GRAPH_EXPANDED_HEIGHT if self._expanded else self.AUDIO_GRAPH_HEIGHT
 
     def set_selected(self, selected):
         self._apply_border(selected)
@@ -225,8 +215,7 @@ class RecordingCard(QFrame):
             "RecordingCard { border: 1px solid %s; border-radius: %s; "
             "background-color: %s; } "
             "RecordingCard:hover { border-color: %s; }"
-            % (color, t["radius"], t["card"], t["accent"])
-        )
+            % (color, t["radius"], t["card"], color if selected else t["control_border"]))
 
     def set_graph_display(self, graph_display):
         # Remembered, so an audio graph built later starts in it
@@ -244,17 +233,13 @@ class RecordingCard(QFrame):
         if self.audio_graph is not None:
             self.audio_graph.set_regions_visible(visible)
 
-    # ---- quick controls ------------------------------------------------
-
     def toggle_expanded(self):
         self._expanded = not self._expanded
-        height = self.AUDIO_GRAPH_EXPANDED_HEIGHT if self._expanded else self.AUDIO_GRAPH_HEIGHT
         self.build_audio_graph()
         if self.audio_graph is not None:
-            self.audio_graph.setFixedHeight(height)
+            self.audio_graph.setFixedHeight(self._audio_graph_height())
         self.picked.emit(self)
-
-    # ---- playback ------------------------------------------------------
+        self.resized.emit(self)
 
     def playable(self):
         self.build_audio_graph()

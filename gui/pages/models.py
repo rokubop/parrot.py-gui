@@ -554,7 +554,7 @@ class ModelsPage(QWidget):
             QMessageBox.information(self, "Combine models", "Pick at least two models.")
             return
         try:
-            new_name = library_ops.sanitize_name(dialog.new_name(), kind="model name")
+            new_name = library_ops.sanitize_name(dialog.new_name(), kind="model")
         except library_ops.LibraryOpError as exc:
             QMessageBox.warning(self, "Combine models", str(exc))
             return
