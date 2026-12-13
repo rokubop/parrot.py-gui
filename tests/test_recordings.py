@@ -236,6 +236,18 @@ class TestDeleteLabel(LabelsFolder):
         self.assertEqual(recordings.get_labels(), ["pop"])
 
 
+class TestCreateRecordingPaths(RecordingsFolder):
+
+    def test_read_back_by_get_recordings(self):
+        wav, srt = recordings.create_recording_paths("pop", 1, "1786747776")
+        self.assertEqual(wav, os.path.join(self.dir, "pop", "source", "mici_1__1786747776.wav"))
+        self.assertEqual(srt, os.path.join(self.dir, "pop", "segments", "mici_1__1786747776" + current_v_ending))
+        open(wav, "w").close()
+        open(srt, "w").close()
+        self.assertEqual(recordings.get_recordings("pop"),
+                         [{"filename": "mici_1__1786747776.wav", "wav_path": wav, "srt_path": srt}])
+
+
 class TestGetRecordingFiles(RecordingsFolder):
 
     def test_wav_then_segment_files(self):
@@ -243,12 +255,14 @@ class TestGetRecordingFiles(RecordingsFolder):
         srt = self.touch("pop", "segments", "mici_1__17" + current_v_ending)
         manual = self.touch("pop", "segments", "mici_1__17" + manual_ending)
         thresholds = self.touch("pop", "segments", "mici_1__17_thresholds.txt")
+        metadata = self.touch("pop", "segments", "mici_1__17_metadata.json")
         self.touch("pop", "source", "mici_1__170.wav")
         self.touch("pop", "segments", "mici_1__170" + current_v_ending)
         self.touch("pop", "segments", "mici_1__17_2" + current_v_ending)
+        self.touch("pop", "segments", "mici_1__17_2_metadata.json")
         self.touch("pop", "segments", "mici_1__17.old" + current_v_ending)
         self.assertEqual(recordings.get_recording_files(wav),
-                         [wav, manual, srt, thresholds])
+                         [wav, manual, srt, metadata, thresholds])
 
     def test_wav_gone(self):
         srt = self.touch("pop", "segments", "mici_1__17" + current_v_ending)
@@ -311,6 +325,19 @@ class TestDeleteRecording(LabelsFolder):
         wav = os.path.join(self.dir, "pop", "source", "mici_1__17.wav")
         self.assertRefused(recordings.InvalidName.MISSING, recordings.RECORDING, "mici_1__17",
                            recordings.delete_recording, wav)
+
+
+class TestDeleteWav(LabelsFolder):
+
+    def test_one_mic_only(self):
+        wav = self.pop_take()
+        other_mic = self.pop_take("mici_2__17")
+        self.assertEqual(recordings.delete_wav(wav)[0], wav)
+        self.assertEqual(os.listdir(os.path.join(self.dir, "pop", "source")), [os.path.basename(other_mic)])
+
+    def test_already_gone(self):
+        wav = os.path.join(self.dir, "pop", "source", "mici_1__17.wav")
+        self.assertEqual(recordings.delete_wav(wav), [])
 
 
 class TestMoveRecording(LabelsFolder):

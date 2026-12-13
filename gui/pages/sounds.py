@@ -4,7 +4,7 @@ from PyQt6.QtWidgets import (
     QHeaderView, QSplitter, QScrollArea, QFrame, QPushButton,
     QMenu, QInputDialog, QMessageBox
 )
-from PyQt6.QtCore import Qt, QEvent
+from PyQt6.QtCore import Qt, QEvent, pyqtSignal
 from PyQt6.QtGui import QColor
 from gui.widgets.recording_card import RecordingCard
 from gui.widgets.view_options import ViewOptions
@@ -12,10 +12,11 @@ from gui.widgets.audio_graph import GRAPH_DISPLAY_WAVEFORM, GRAPH_DISPLAY_SPECTR
 from gui.widgets.confirm_dialog import confirm_destructive
 from gui.widgets.new_sound_dialog import prompt_new_sound_name
 from gui.services import library_ops
-from gui import components, keys, theme
+from gui.widgets import help_dialog
+from gui import components, content, keys, theme
 from gui.formatters import duration_text, spoken_duration
 from gui.timing import debounced, staggered, next_tick
-from lib.recordings import get_label_dir, get_recording_files, get_recording_wavs
+from lib.recordings import get_label_dir, get_recorded_at, get_recording_files, get_recording_wavs
 from lib.print_status import get_quantity_rating, QUANTITIES
 from lib.wav import wav_duration
 
@@ -32,7 +33,7 @@ CARD_KEYS = (
 CARD_ACTIONS_THAT_REPEAT = (RecordingCard.seek_back, RecordingCard.seek_forward)
 
 KEYBINDING_HINT = (f"Space play  ·  ←→ seek  ·  {keys.go_to_start_key_name()} start  ·  "
-                   "Z zoom  ·  Esc deselect/start  ·  ↑↓ select")
+                   "Z zoom  ·  Esc deselect/start  ·  R add recording  ·  ↑↓ select")
 
 
 def _card_action(event):
@@ -53,13 +54,29 @@ def _sound_list_keeps(event):
         event.text().isalnum() and event.key() not in PAGE_LETTERS)
 
 
+def _newest_first(recordings):
+    """By when each recording was made, the time in its name. The files sort by
+    mic first (mici_12 before mici_19 before mici_1), which scatters a sound
+    recorded on more than one mic. A name without one goes by file date."""
+    def recorded(rec):
+        stamp = get_recorded_at(rec["filename"])
+        if stamp is not None:
+            return stamp.timestamp()
+        try:
+            return os.path.getmtime(rec["wav_path"])
+        except OSError:
+            return 0.0
+    by_name = sorted(recordings, key=lambda rec: rec["filename"])
+    return sorted(by_name, key=recorded, reverse=True)
+
+
 class SoundsPage(QWidget):
     """
     ┌ sound_list ─────────┐┌ sound_header ────────────────────────────────────────────┐
     │ Sound  Data  Detect.││ sound_title                                     menu_btn │
     │ pop    Good  1m 04s ││ sound_stats                                              │
     │ ss     Good   51.0s ││ sound_quantity                                           │
-    │                     ││                                             view_options │
+    │                     ││ add_recording_btn                           view_options │
     │                     │├ cards_scroll ────────────────────────────────────────────┤
     │                     ││ ┌ cards_container ─────────────────────────────────────┐ │
     │                     ││ │ ┌ RecordingCard ───────────────────────────────────┐ │ │
@@ -73,6 +90,10 @@ class SoundsPage(QWidget):
     │ new_sound_btn       ││ └──────────────────────────────────────────────────────┘ │
     └─────────────────────┘└──────────────────────────────────────────────────────────┘
     """
+
+    # Requests for the full-screen sub-views, handled by MainWindow
+    record_requested = pyqtSignal(str)   # the sound to add a recording to
+    edit_requested = pyqtSignal(str)     # wav_path of the recording to edit
 
     def __init__(self, app_state, parent=None):
         super().__init__(parent)
@@ -105,8 +126,12 @@ class SoundsPage(QWidget):
         left = QWidget()
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(12, 12, 8, 12)
+        title_row = QHBoxLayout()
         self.left_title = QLabel("Sounds")
-        left_layout.addWidget(self.left_title)
+        title_row.addWidget(self.left_title)
+        title_row.addStretch()
+        title_row.addWidget(help_dialog.help_button(self, "record"))
+        left_layout.addLayout(title_row)
         self.sound_list = QTreeWidget()
         self.sound_list.setAccessibleName("Sounds")
         self.sound_list.setAccessibleDescription("Space plays or pauses a recording")
@@ -159,7 +184,9 @@ class SoundsPage(QWidget):
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([300, 900])
+        self._apply_theme_styles()
 
+    def _apply_theme_styles(self):
         t = theme.colors()
         self.left_title.setStyleSheet(components.heading_style("card"))
         self.sound_title.setStyleSheet(components.heading_style("title"))
@@ -168,11 +195,18 @@ class SoundsPage(QWidget):
         self.sound_header.setStyleSheet(
             f"QFrame#soundHeader {{ background-color: {t['toolbar']}; "
             f"border-bottom: 1px solid {t['border']}; }}")
+        self.add_recording_btn.setStyleSheet(components.primary_button_style())
         self.cards_scroll.setStyleSheet(
             f"QScrollBar:vertical {{ width: 16px; background: {t['base']}; }} "
             # Transparent until focused, so the ring doesn't shift the cards
             f"QScrollArea#cardsScroll {{ border: 2px solid transparent; }} "
             f"QScrollArea#cardsScroll:focus {{ border: 2px solid {t['focus']}; }}")
+
+    def refresh_theme(self):
+        self._apply_theme_styles()
+        self.view_options.refresh_theme()
+        # Rebuilt, so plot colours and borders pick up the new theme
+        self._cards_populate(self.sound_list.currentItem())
 
     def _sound_header_build(self):
         header = QFrame()
@@ -198,6 +232,12 @@ class SoundsPage(QWidget):
 
         actions = QHBoxLayout()
         actions.setContentsMargins(0, 10, 0, 0)
+        self.add_recording_btn = QPushButton("+ Add recording")
+        self.add_recording_btn.setObjectName("primaryAction")
+        self.add_recording_btn.setMinimumHeight(34)
+        self.add_recording_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.add_recording_btn.clicked.connect(self._on_add_recording)
+        actions.addWidget(self.add_recording_btn)
         actions.addStretch()
         self.view_options = ViewOptions()
         self.view_options.setAccessibleName("View options")
@@ -275,7 +315,7 @@ class SoundsPage(QWidget):
         self._audio_graphs_build.cancel()
         self._graph_displays_set.cancel()
         label = item.data(SOUND_COLUMN, Qt.ItemDataRole.UserRole) if item else None
-        recordings = self.app_state.get_recordings_for_label(label) if label else []
+        recordings = _newest_first(self.app_state.get_recordings_for_label(label)) if label else []
         self._sound_header_update(label, recordings)
         for card in self._cards:
             card.stop()
@@ -308,10 +348,18 @@ class SoundsPage(QWidget):
         """A placeholder card per recording, no audio graphs. Or the empty state."""
         cards_container, layout = self._cards_container_new()
         if label is None:
-            components.center_in(layout, components.EmptyState("No sounds yet"))
+            components.center_in(layout, components.EmptyState(
+                "No sounds yet",
+                "A sound is one noise you can make - a pop, a hiss, a "
+                "cluck. Create the sound first, then record it.",
+                "+ New sound", self._on_new_sound))
         elif not recordings:
             components.center_in(layout, components.EmptyState(
-                f"“{label}” has no recordings yet"))
+                f"“{label}” has no recordings yet",
+                f"Record a few short takes of this sound. Around "
+                f"{content.MIN_TRAIN_SECONDS}s of detected sound is the "
+                f"minimum to train on; 40s or more trains noticeably better.",
+                self._add_recording_text(label), self._on_add_recording))
 
         cards = [self._card_new(label, rec) for rec in recordings]
         for card in cards:
@@ -332,6 +380,7 @@ class SoundsPage(QWidget):
         card.action.connect(self._on_card_action)
         card.resized.connect(self._card_scroll_into_view)
         card.play_btn.installEventFilter(self)
+        card.edit_btn.installEventFilter(self)
         card.menu_btn.installEventFilter(self)
         return card
 
@@ -351,11 +400,12 @@ class SoundsPage(QWidget):
         return old
 
     def _cards_set_tab_order(self):
-        """Order: cards_scroll, Play 1, ⋯ 1, Play 2 ..."""
+        """Order: cards_scroll, Play 1, Edit 1, ⋯ 1, Play 2 ..."""
         previous = self.cards_scroll
         for card in self._cards:
             QWidget.setTabOrder(previous, card.play_btn)
-            QWidget.setTabOrder(card.play_btn, card.menu_btn)
+            QWidget.setTabOrder(card.play_btn, card.edit_btn)
+            QWidget.setTabOrder(card.edit_btn, card.menu_btn)
             previous = card.menu_btn
 
     def _cards_destroy_later(self, cards, cards_container):
@@ -383,7 +433,13 @@ class SoundsPage(QWidget):
         detected_ms = self.app_state.get_label_duration_ms(label)
         noun = "recording" if count == 1 else "recordings"
         self.cards_scroll.setAccessibleName(f"{count} {noun} of {label}")
-        self.sound_stats.setText(f"{count} {noun}   ·   {duration_text(recorded_s)} recorded")
+        self.add_recording_btn.setText(self._add_recording_text(label))
+        self.add_recording_btn.setToolTip(f"Record a new take for “{label}” - R")
+        # Per recording, the mic is on its card; absent when every recording
+        # predates the metadata file
+        mics = library_ops.describe_mics(library_ops.mics_for_labels([label]))
+        self.sound_stats.setText(f"{count} {noun}   ·   {duration_text(recorded_s)} recorded"
+                                 + (f"   ·   {mics}" if mics else ""))
         self.sound_quantity.setVisible(count > 0)
         if count:
             self._sound_quantity_update(detected_ms)
@@ -453,6 +509,12 @@ class SoundsPage(QWidget):
     def _on_card_playback_failed(self, message):
         QMessageBox.warning(self, "Playback", message)
 
+    def tab_anchor(self, focused):
+        """Tab from the card area starts at the selected card, not the top."""
+        if focused is self.cards_scroll and self._selected_card is not None:
+            return self._selected_card
+        return focused
+
     def eventFilter(self, obj, event):
         if (event.type() == QEvent.Type.KeyPress and obj is self.sound_list
                 and keys.has_no_modifiers(event) and event.key() in PAGE_LETTERS):
@@ -461,7 +523,7 @@ class SoundsPage(QWidget):
         # A focused button would move focus on the arrows instead
         if (event.type() == QEvent.Type.KeyPress and keys.has_no_modifiers(event)
                 and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down)
-                and any(obj in (c.play_btn, c.menu_btn) for c in self._cards)):
+                and any(obj in (c.play_btn, c.edit_btn, c.menu_btn) for c in self._cards)):
             self._step_selection(-1 if event.key() == Qt.Key.Key_Up else 1)
             card = self._selected_card
             # An unreadable card's Play is disabled and can't take focus
@@ -474,18 +536,21 @@ class SoundsPage(QWidget):
                  and event.key() not in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab))
                 or (_card_action(event) and self._card_for_keys() is not None
                     and not (obj is self.sound_list and _sound_list_keeps(event))
-                    and not self._opens_card_menu(obj, event))):
+                    and not self._button_takes_space(obj, event))):
             event.accept()
             self.keyPressEvent(event)
             return event.isAccepted()
         return super().eventFilter(obj, event)
 
-    def _opens_card_menu(self, obj, event):
-        """Space on a card's ⋯ is the button's, not play."""
+    def _button_takes_space(self, obj, event):
+        """Space on a card's ⋯ or Edit is the button's, not play."""
         return (event.key() == Qt.Key.Key_Space
-                and any(obj is c.menu_btn for c in self._cards))
+                and any(obj in (c.menu_btn, c.edit_btn) for c in self._cards))
 
     def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_R and keys.has_no_modifiers(event):
+            self._on_add_recording()   # wanted most when there are no cards yet
+            return
         action = _card_action(event)
         # The list passes up its own keys it has no use for, like Home on the first sound
         if action is not None and not (self.sound_list.hasFocus() and _sound_list_keeps(event)):
@@ -540,6 +605,7 @@ class SoundsPage(QWidget):
             return
         self.sound_list.setCurrentItem(item)
         menu = QMenu(self)
+        menu.addAction("Add recording…", self._on_add_recording)
         self._fill_sound_menu(menu)
         menu.exec(self.sound_list.viewport().mapToGlobal(pos))
         menu.deleteLater()
@@ -622,6 +688,8 @@ class SoundsPage(QWidget):
             self._move_recording(card)
         elif action == "open":
             self._open_recording_folder(card)
+        elif action == "edit":
+            self.edit_requested.emit(card.wav_path)
 
     def _remember_scroll_and_card(self, card):
         # Its first card: every mic's card of the recording goes
@@ -667,3 +735,15 @@ class SoundsPage(QWidget):
             library_ops.open_in_file_manager(card.wav_path)
         except library_ops.LibraryOpError as exc:
             QMessageBox.warning(self, "Couldn't open folder", str(exc))
+
+    def _add_recording_text(self, label):
+        short = label if len(label) <= 18 else label[:17] + "…"
+        return f"+ Add recording to “{short}”"
+
+    def _on_add_recording(self):
+        label = self._current_label()
+        if not label:
+            # A recording is always of a sound: make the sound first
+            self._on_new_sound()
+            return
+        self.record_requested.emit(label)

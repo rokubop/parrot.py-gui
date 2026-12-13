@@ -20,14 +20,24 @@ class ModelDetails:
 
 
 class AppState(QObject):
-    """What the pages show, read off data/, and the edits that change it. A
-    model retrained while the app is open shows after a restart."""
+    """What the pages show, read off data/, and the edits that change it.
+    Detected time and model details are cached; each edit emits the signal
+    that clears them."""
     recordings_changed = pyqtSignal()
+    models_changed = pyqtSignal()
+    # Device picked, or a rescan moved one.
+    audio_devices_changed = pyqtSignal()
+    # About to rescan: close any open mic stream now, PortAudio is undefined
+    # with one open across the cycle. audio_devices_changed follows.
+    audio_rescan_starting = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._duration_cache = {}
         self._model_details_cache = {}
+        self.models_changed.connect(self._invalidate_model_cache)
+        # Recording, trimming and re-segmenting all change these, and all of
+        # them emit recordings_changed.
         self.recordings_changed.connect(self._invalidate_duration_cache)
 
     def get_sound_labels(self):
@@ -101,6 +111,27 @@ class AppState(QObject):
             pkl_bytes=os.path.getsize(pkl_path) if os.path.isfile(pkl_path) else 0,
         )
 
+    def get_latest_model(self):
+        """(name, trained_at) at the top of the Models list, None if there
+        are no models."""
+        return next(iter(self.get_models_newest_first()), None)
+
+    def get_latest_model_name(self):
+        latest = self.get_latest_model()
+        return latest[0] if latest else None
+
+    def is_first_run(self):
+        """True if no recordings AND no models exist."""
+        return len(self.get_sound_labels()) == 0 and len(self.get_model_names()) == 0
+
+    def _invalidate_model_cache(self):
+        self._model_details_cache.clear()
+
+    def refresh(self):
+        """Emit signals to refresh all views."""
+        self.recordings_changed.emit()
+        self.models_changed.emit()
+
     def _invalidate_duration_cache(self):
         self._duration_cache.clear()
 
@@ -135,3 +166,17 @@ class AppState(QObject):
     def move_recording(self, wav_path, label):
         """Every mic's file of it, see recordings.get_recording_wavs"""
         return self._edit(recordings.move_recording, wav_path, label)
+
+    def delete_model(self, name):
+        library_ops.delete_model(name)
+        self.models_changed.emit()
+
+    def rename_model(self, old, new):
+        name = library_ops.rename_model(old, new)
+        self.models_changed.emit()
+        return name
+
+    def clone_model(self, old, new):
+        name = library_ops.clone_model(old, new)
+        self.models_changed.emit()
+        return name

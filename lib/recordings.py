@@ -5,9 +5,9 @@ import os
 import re
 import shutil
 from datetime import datetime
-from typing import List
+from typing import List, Tuple
 from config.config import RECORDINGS_FOLDER, MS_PER_FRAME, BACKGROUND_LABEL
-from lib.srt import get_srt_paths, get_srt_path_for_wav, count_label_ms_in_srt
+from lib.srt import get_srt_paths, get_srt_path_for_wav, count_label_ms_in_srt, current_v_ending
 
 def get_label_dir(label):
     return os.path.join(RECORDINGS_FOLDER, label)
@@ -126,6 +126,18 @@ def create_label(name: str) -> str:
     os.makedirs(_segments_dir(label))
     return label
 
+def create_recording_paths(label: str, mic_index: int, time_string: str) -> Tuple[str, str]:
+    """Wav and srt paths for a new recording, folders made if missing. Mics
+    recording together share a time_string
+
+    e.g. ("pop", 1, "1786747776") -> ("data/recordings/pop/source/mici_1__1786747776.wav",
+                                      "data/recordings/pop/segments/mici_1__1786747776.v3.srt")
+    """
+    base = f"mici_{mic_index}__{time_string}"
+    os.makedirs(_source_dir(label), exist_ok=True)
+    os.makedirs(_segments_dir(label), exist_ok=True)
+    return os.path.join(_source_dir(label), base + ".wav"), os.path.join(_segments_dir(label), base + current_v_ending)
+
 def rename_label(old: str, new: str) -> str:
     label = clean_name(new)
     _require_label(old)
@@ -184,7 +196,7 @@ def _require_recording(wav_path):
 
 # What a wav's base is followed by in segments/. Exact, so pop_2's files are
 # not pop's
-_SEGMENT_FILE_ENDING = re.compile(r"\.v\d+\.srt|\.MANUAL\.srt|_thresholds\.txt|_comparison\.wav")
+_SEGMENT_FILE_ENDING = re.compile(r"\.v\d+\.srt|\.MANUAL\.srt|_thresholds\.txt|_comparison\.wav|_metadata\.json")
 
 def _wav_files(wav_path: str) -> List[str]:
     """e.g. ".../pop/source/mici_1__17.wav" -> [".../pop/source/mici_1__17.wav",
@@ -247,6 +259,14 @@ def delete_recording(wav_path: str) -> List[str]:
     # Wavs last: one that fails halfway leaves the recording there to retry,
     # not srts nothing in the app can reach
     for path in [f for f in files if f not in wavs] + wavs:
+        os.remove(path)
+    return files
+
+def delete_wav(wav_path: str) -> List[str]:
+    """One mic's wav and its segment files, not the recording's other mics.
+    Returns them, [] if already gone"""
+    files = _wav_files(wav_path)
+    for path in files[1:] + files[:1]:
         os.remove(path)
     return files
 

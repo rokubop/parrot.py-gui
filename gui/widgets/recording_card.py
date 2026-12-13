@@ -1,8 +1,9 @@
 import os
 from PyQt6.QtCore import Qt, QEvent, QTimer, QElapsedTimer, QSize, pyqtSignal
 from PyQt6.QtWidgets import QFrame, QVBoxLayout, QHBoxLayout, QLabel, QSizePolicy, QPushButton
+from config.config import RATE
 from gui.widgets.audio_graph import AudioGraph, GRAPH_DISPLAY_WAVEFORM
-from gui.services import playback
+from gui.services import library_ops, playback, strategies
 from gui import components, icons, theme
 from gui.formatters import recorded_at, duration_text
 from lib.recordings import get_recorded_at
@@ -21,7 +22,7 @@ def _unreadable(exc):
 
 class RecordingCard(QFrame):
     """One recording: when it was made, how long it is, a waveform or
-    spectrogram with detection overlaid, and playback."""
+    spectrogram with detection overlaid, playback, and Edit."""
 
     AUDIO_GRAPH_HEIGHT = 150
     AUDIO_GRAPH_EXPANDED_HEIGHT = 440
@@ -93,6 +94,12 @@ class RecordingCard(QFrame):
         self.play_btn.clicked.connect(self.toggle_play)
         self.play_btn.installEventFilter(self)
         row.addWidget(self.play_btn)
+        self.edit_btn = QPushButton("Edit")
+        self.edit_btn.setToolTip("Edit this recording - trim, re-detect, append")
+        self.edit_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.edit_btn.clicked.connect(self._on_edit)
+        row.addWidget(self.edit_btn)
+        row.addSpacing(6)
 
         # Example:
         # name  = "mici_1__1693668038"
@@ -104,8 +111,9 @@ class RecordingCard(QFrame):
         row.addWidget(title)
 
         length = wav_duration(self.wav_path)
-        if length:
-            meta = QLabel(duration_text(length) + (f"   ·   {self.mics} mics" if self.mics > 1 else ""))
+        meta_text = self._meta_text(length)
+        if meta_text:
+            meta = QLabel(meta_text)
             meta.setStyleSheet(f"color: {t['text_dim']}; border: none; background: transparent;")
             row.addWidget(meta)
 
@@ -125,6 +133,29 @@ class RecordingCard(QFrame):
         self.play_btn.setAccessibleName(
             f"{title_text}, {duration_text(length)}" if length else title_text)
         return row
+
+    def _on_edit(self):
+        self.picked.emit(self)
+        self.action.emit(self, "edit")
+
+    def _meta_text(self, length):
+        parts = [duration_text(length)] if length else []
+        if self.mics > 1:
+            parts.append(f"{self.mics} mics")
+        info = library_ops.read_metadata(self.wav_path) or {}
+        if info.get("mic_name"):
+            parts.append(info["mic_name"])
+        # Everything runs at 16 kHz by design, so the rate is worth showing
+        # only when a file departs from it (a few 48 kHz strays exist).
+        rate = info.get("sample_rate")
+        if rate and rate != RATE:
+            parts.append(f"{rate / 1000:g} kHz")
+        # Like the rate: the strategy is worth showing only when a take
+        # departs from the configured default.
+        strategy = info.get("strategy")
+        if strategy and strategy != strategies.CURRENT_DETECTION_STRATEGY:
+            parts.append(strategy)   # by its code name, as the Strategy box shows it
+        return "   ·   ".join(parts)
 
     def _fill_menu(self, menu):
         self.picked.emit(self)
@@ -164,6 +195,7 @@ class RecordingCard(QFrame):
         self.audio_graph.set_normalized(self._normalized)
         self.audio_graph.set_regions_visible(self._regions_visible)
         self.audio_graph.seek_requested.connect(self._on_seek_requested)
+        self.audio_graph.pressed.connect(lambda: self.picked.emit(self))
         self.audio_graph.range_selected.connect(self._on_range_selected)
         self._layout.replaceWidget(self._placeholder, self.audio_graph)
         self._placeholder.setParent(None)
@@ -247,7 +279,8 @@ class RecordingCard(QFrame):
                 self._samples[start_sample:end_sample], self._sample_rate)
         except playback.PlaybackError:
             self._show_stopped()
-            self.playback_failed.emit("The default playback device would not open.")
+            self.playback_failed.emit("That playback device would not open. "
+                                      "Pick another under Audio, top right.")
             return
 
         self._playing = True
@@ -263,7 +296,8 @@ class RecordingCard(QFrame):
             playback.stop()
             self._playhead_position = min(self._heard_position(), self._play_end_position)
         self._show_stopped()
-        self.audio_graph.set_playhead(self._playhead_position)
+        if self.audio_graph is not None:
+            self.audio_graph.set_playhead(self._playhead_position)
 
     def stop(self):
         """Stop, leaving the playhead where it is."""

@@ -1,6 +1,8 @@
 """View options: how the audio on screen is shown, on the right of the row above it.
 
-The controls read their state from the page.
+The controls read their state from the page; ``sync()`` after a key changes
+one. ``key`` names it in the tooltip, ``shown`` hides one that can't apply at
+all (the live view has no spectrogram), ``short`` labels a long one.
 """
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QRadioButton
@@ -20,6 +22,9 @@ class ViewOptions(QFrame):
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(6)
+        self.refresh_theme()
+
+    def refresh_theme(self):
         t = theme.colors()
         self.setStyleSheet(
             f"QFrame#viewOptions {{ border: none; background: transparent; }} "
@@ -31,29 +36,34 @@ class ViewOptions(QFrame):
             f"QFrame#viewOptions QCheckBox:disabled, QFrame#viewOptions QRadioButton:disabled {{ "
             f"color: {t['disabled_text']}; }}")
 
-    def add_choice(self, options, current, pick):
+    def add_choice(self, options, current, pick, enabled=_always, key=None, shown=_always):
         """One of several, e.g. waveform or spectrogram. ``options`` are
         (text, value); ``current()`` returns the value shown now."""
         for text, value in options:
-            btn = self._add(QRadioButton(text), text)
+            btn = self._add(QRadioButton(text), text, key)
             btn.clicked.connect(lambda _c=False, v=value: self._run(pick, v))
-            self._synced.append(lambda b=btn, v=value: b.setChecked(current() == v))
+            self._synced.append(lambda b=btn, v=value: (
+                b.setChecked(current() == v), b.setEnabled(enabled()),
+                b.setVisible(shown())))
         self.sync()
 
-    def add_toggle(self, text, checked, toggle, enabled=_always):
-        btn = self._add(QCheckBox(text), text)
+    def add_toggle(self, text, checked, toggle, enabled=_always, key=None, short=None,
+                   shown=_always):
+        btn = self._add(QCheckBox(short or text), text, key)
         btn.clicked.connect(lambda: self._run(toggle))
         self._synced.append(lambda b=btn: (
-            b.setChecked(bool(checked())), b.setEnabled(enabled())))
+            b.setChecked(bool(checked())), b.setEnabled(enabled()),
+            b.setVisible(shown())))
         self.sync()
 
     def sync(self):
         for refresh in self._synced:
             refresh()
 
-    def _add(self, btn, text):
+    def _add(self, btn, text, key):
         btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         btn.setAccessibleName(text)
+        btn.setToolTip(f"{text} - {key}" if key else text)
         self._layout.addWidget(btn)
         return btn
 
