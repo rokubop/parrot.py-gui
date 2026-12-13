@@ -221,11 +221,6 @@ class ClipEditorWidget(QWidget):
         self._norm = not self._norm
         self.audio_graph.set_normalized(self._norm)
 
-    def toggle_spectrum(self):
-        self.set_graph_display(GRAPH_DISPLAY_SPECTROGRAM
-                               if self._graph_display == GRAPH_DISPLAY_WAVEFORM
-                               else GRAPH_DISPLAY_WAVEFORM)
-
     def set_graph_display(self, graph_display):
         self._graph_display = graph_display
         self.audio_graph.set_graph_display(graph_display)
@@ -259,13 +254,12 @@ class ClipEditorWidget(QWidget):
         bar.add_choice(
             [("Waveform", GRAPH_DISPLAY_WAVEFORM),
              ("Spectrogram", GRAPH_DISPLAY_SPECTROGRAM)],
-            self.graph_display, self.set_graph_display, enabled, key="S")
+            self.graph_display, self.set_graph_display, enabled)
         # Spectrograms are always scaled to the loudest bin.
         bar.add_toggle("Normalize", self.normalized, self.toggle_normalize,
-                       lambda: enabled() and self._graph_display == GRAPH_DISPLAY_WAVEFORM,
-                       key="N")
+                       lambda: enabled() and self._graph_display == GRAPH_DISPLAY_WAVEFORM)
         bar.add_toggle("Detection",
-                       self.regions_visible, self.toggle_regions, enabled, key="D")
+                       self.regions_visible, self.toggle_regions, enabled)
         if self._show_levels:
             bar.add_toggle("Levels", self.levels_visible,
                            self.toggle_levels, enabled, key="L")
@@ -273,7 +267,7 @@ class ClipEditorWidget(QWidget):
     def keybinding_hint(self):
         levels = "  ·  L levels" if self._show_levels else ""
         return ("Space play  ·  click to seek  ·  X delete selection  ·  "
-                "Z zoom  ·  N normalize  ·  S spectrogram  ·  D detection" + levels +
+                "Z zoom" + levels +
                 "  ·  Esc deselect/start  ·  Ctrl+Z/Y undo")
 
     # ---- delete ---------------------------------------------------------

@@ -326,10 +326,7 @@ class RecordingView(QWidget):
                 ("X", in_review(self.editor.delete_selection)),
                 ("Del", in_review(self.editor.delete_selection)),
                 ("Backspace", in_review(self.editor.delete_selection)),
-                ("N", in_review(self._synced(self.editor.toggle_normalize))),
-                ("S", in_review(self._synced(self.editor.toggle_spectrum))),
                 ("L", self._synced(self._toggle_levels)),
-                ("D", self._synced(self._toggle_detection)),
                 ("Esc", in_review(self.editor.deselect_or_start)),
                 ("Z", in_review(self.editor.toggle_zoom)),
                 ("Ctrl+Z", in_review(self.editor.undo)),
@@ -836,14 +833,14 @@ class RecordingView(QWidget):
         m.add_choice([("Waveform", GRAPH_DISPLAY_WAVEFORM),
                       ("Spectrogram", GRAPH_DISPLAY_SPECTROGRAM)],
                      ed.graph_display, ed.set_graph_display, reviewing,
-                     key="S", shown=reviewing)
+                     shown=reviewing)
         m.add_toggle("Normalize", ed.normalized, ed.toggle_normalize,
                      lambda: ed.graph_display() == GRAPH_DISPLAY_WAVEFORM,
-                     key="N", shown=reviewing)
+                     shown=reviewing)
         m.add_toggle("Detection",
                      self.waveform.detection_visible, self._toggle_detection,
-                     key="D", shown=reviewing)
-        # D and L still work while recording; only the checkboxes wait.
+                     shown=reviewing)
+        # L still works while recording; only the checkboxes wait.
         m.add_toggle("Levels",
                      lambda: ed.levels_visible() if reviewing() else self.live.lane_visible(),
                      self._toggle_levels, key="L", shown=reviewing)
@@ -879,7 +876,7 @@ class RecordingView(QWidget):
 
     def keybinding_hint(self):
         if self._state == "recording":
-            return "Space / R  pause and review  ·  D detection  ·  L levels"
+            return "Space / R  pause and review  ·  L levels"
         if self._state == "review":
             return "R resume recording  ·  " + self.editor.keybinding_hint()
         return "R (or Record) to start  ·  name the sound first for a new one"
