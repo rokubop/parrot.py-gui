@@ -509,6 +509,12 @@ class SoundsPage(QWidget):
     def _on_card_playback_failed(self, message):
         QMessageBox.warning(self, "Playback", message)
 
+    def tab_anchor(self, focused):
+        """Tab from the card area starts at the selected card, not the top."""
+        if focused is self.cards_scroll and self._selected_card is not None:
+            return self._selected_card
+        return focused
+
     def eventFilter(self, obj, event):
         if (event.type() == QEvent.Type.KeyPress and obj is self.sound_list
                 and keys.has_no_modifiers(event) and event.key() in PAGE_LETTERS):
