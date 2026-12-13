@@ -128,7 +128,7 @@ class RecordingCard(QFrame):
 
     def _fill_menu(self, menu):
         self.picked.emit(self)
-        expand_act = menu.addAction("Collapse graph" if self._expanded else "Expand graph")
+        expand_act = menu.addAction("Collapse" if self._expanded else "Expand")
         expand_act.setEnabled(self.playable())
         expand_act.triggered.connect(lambda: self.toggle_expanded())
         menu.addSeparator()
