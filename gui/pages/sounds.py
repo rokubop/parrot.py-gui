@@ -331,8 +331,8 @@ class SoundsPage(QWidget):
         card.playback_failed.connect(self._on_card_playback_failed)
         card.action.connect(self._on_card_action)
         card.resized.connect(self._card_scroll_into_view)
-        for btn in card.buttons():
-            btn.installEventFilter(self)
+        card.play_btn.installEventFilter(self)
+        card.menu_btn.installEventFilter(self)
         return card
 
     def _cards_container_new(self):
@@ -351,12 +351,12 @@ class SoundsPage(QWidget):
         return old
 
     def _cards_set_tab_order(self):
-        """Order: cards_scroll, Play 1, expand 1, ⋯ 1, Play 2 ..."""
+        """Order: cards_scroll, Play 1, ⋯ 1, Play 2 ..."""
         previous = self.cards_scroll
         for card in self._cards:
-            for btn in card.buttons():
-                QWidget.setTabOrder(previous, btn)
-                previous = btn
+            QWidget.setTabOrder(previous, card.play_btn)
+            QWidget.setTabOrder(card.play_btn, card.menu_btn)
+            previous = card.menu_btn
 
     def _cards_destroy_later(self, cards, cards_container):
         """Once the new cards have painted: a built audio graph takes ~10 ms to free,
@@ -461,7 +461,7 @@ class SoundsPage(QWidget):
         # A focused button would move focus on the arrows instead
         if (event.type() == QEvent.Type.KeyPress and keys.has_no_modifiers(event)
                 and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down)
-                and any(obj in c.buttons() for c in self._cards)):
+                and any(obj in (c.play_btn, c.menu_btn) for c in self._cards)):
             self._step_selection(-1 if event.key() == Qt.Key.Key_Up else 1)
             card = self._selected_card
             # An unreadable card's Play is disabled and can't take focus

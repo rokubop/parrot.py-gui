@@ -5,8 +5,8 @@ a) same height in every font, so swapping play/pause doesn't shift the button
 b) theme colours, including focus and disabled
 c) sharp at any size or screen scale
 """
-from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtCore import QRectF, Qt
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
 from PyQt6.QtWidgets import QApplication
 
 from gui import theme
@@ -71,21 +71,3 @@ def _draw_dots(painter, colour):
 
 def dots(size=13):
     return _button_icon(_draw_dots, size)
-
-
-def _draw_chevrons(painter, colour, tips_y, base_y):
-    """One up, one down. Tips outward is taller, inward is back."""
-    pen = QPen(colour, 0.11)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-    painter.setPen(pen)
-    for tip, base in ((tips_y, base_y), (1 - tips_y, 1 - base_y)):
-        painter.drawPolyline(QPointF(0.26, base), QPointF(0.5, tip), QPointF(0.74, base))
-
-
-def expand():
-    return _button_icon(lambda p, c: _draw_chevrons(p, c, tips_y=0.14, base_y=0.38))
-
-
-def collapse():
-    return _button_icon(lambda p, c: _draw_chevrons(p, c, tips_y=0.38, base_y=0.14))
