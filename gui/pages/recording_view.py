@@ -41,6 +41,7 @@ from gui.workers.segment_worker import (AppendWorker, has_manual_override,
                                         read_override)
 from gui.services import library_ops
 from gui.services.undo import UndoHistory
+from lib import recordings
 from lib.srt import ms_to_srt_timestring, get_label_ranges_in_srt
 from lib.print_status import get_quantity_rating, QUANTITIES
 
@@ -691,7 +692,8 @@ class RecordingView(QWidget):
     def _srt_for(self, wav_path):
         if not wav_path:
             return None
-        for rec in self.app_state.get_recordings_for_label(self._label):
+        # Every mic's: the take's main mic need not be the recording's lowest
+        for rec in recordings.get_recordings(self._label):
             if rec["wav_path"] == wav_path:
                 return rec["srt_path"]
         return None

@@ -11,7 +11,7 @@ from config.config import (
 from gui.services import library_ops
 from lib.stream_processing import CURRENT_DETECTION_STRATEGY
 from lib.audio_input import open_input_stream
-from lib.recordings import create_recording_paths, delete_recording
+from lib.recordings import create_recording_paths, delete_wav
 from lib.typing import DetectionLabel, DetectionState
 from lib.stream_recorder import StreamRecorder
 from lib.stream_warmup import StreamWarmup
@@ -119,7 +119,10 @@ class AudioWorker(QThread):
                 stream.close()
             except Exception:
                 pass
-            delete_recording(self.wav_path)
+            try:
+                delete_wav(self.wav_path)   # this mic's only: the others may be recording
+            except OSError:
+                pass
             self.failed.emit(f"Couldn't start {mic_name or f'mic {self.mic_index}'} ({exc}).")
             return
 
@@ -178,7 +181,7 @@ class AudioWorker(QThread):
                 # Nothing recorded: the recorder drops the wav but still writes
                 # its srt and thresholds, which would be orphans
                 try:
-                    delete_recording(self.wav_path)
+                    delete_wav(self.wav_path)
                 except OSError:
                     pass
             self._write_metadata(mic_name)

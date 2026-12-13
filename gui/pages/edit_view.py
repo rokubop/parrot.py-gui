@@ -22,6 +22,7 @@ from gui.widgets.view_options import ViewOptions
 from gui.widgets.elided_label import ElidedLabel
 from gui.services import library_ops
 from gui.services.undo import UndoHistory
+from lib import recordings
 
 
 class EditRecordingView(QWidget):
@@ -57,7 +58,8 @@ class EditRecordingView(QWidget):
 
     def _current_srt(self):
         """The SRT the Sounds page would show for this recording (MANUAL wins)."""
-        for rec in self.app_state.get_recordings_for_label(self.label):
+        # Every mic's, not one per recording: this may not be the lowest mic
+        for rec in recordings.get_recordings(self.label):
             if rec["wav_path"] == self.wav_path:
                 return rec["srt_path"]
         return None
