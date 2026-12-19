@@ -3,7 +3,7 @@ import time
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
-    QApplication, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton,
+    QApplication, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton,
     QSizePolicy, QVBoxLayout, QWidget, QWIDGETSIZE_MAX
 )
 from config.config import MS_PER_FRAME
@@ -152,6 +152,10 @@ class RecordingView(QWidget):
         mic_caption.setStyleSheet(f"color: {theme.colors()['text_dim']};")
         header.addWidget(mic_caption)
         self.mic_combo = DeviceCombo(audio_devices.mic, "Microphone", self.app_state)
+        # Else a long device name sets the window's minimum width
+        self.mic_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.mic_combo.setMinimumContentsLength(32)
         header.addWidget(self.mic_combo)
         self.mic_note = QLabel("")
         self.mic_note.setStyleSheet(f"color: {theme.colors()['text_dim']};")
@@ -234,15 +238,18 @@ class RecordingView(QWidget):
         self._recording_wav = None
         self._mic_lock(False)
         self._leave_when_saved = False
+        self._status_clear()
+        self.waveform.clear_display()
+        self._set_state(IDLE)
+        self.hint.setText("")
+
+    def _status_clear(self):
         self._recorded_seconds = 0.0
         self._detected_ms = 0
         self._sound_count = 0
         for value in (self.recorded_value, self.level_value, self.detected_value,
                       self.sounds_value, self.quantity_value):
             value.setText("-")
-        self.waveform.clear_display()
-        self._set_state(IDLE)
-        self.hint.setText("")
 
     def _mic_lock(self, locked):
         """Every stretch of a recording comes from one mic."""
@@ -438,6 +445,7 @@ class RecordingView(QWidget):
         if self._recording_wav is None:
             # Free to pick another mic
             self._mic_lock(False)
+            self._status_clear()
             self._set_state(IDLE)
             self.hint.setText(message or "")
             return

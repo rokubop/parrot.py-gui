@@ -44,6 +44,10 @@ class DeviceCombo(QComboBox):
         self.setCurrentIndex(0 if pick.following_system_default()
                              else self.findData(pick.index))
         self.setMaxVisibleItems(self.count())
+        # Full names in the open list, however narrow the combo
+        view = self.view()
+        view.setMinimumWidth(view.sizeHintForColumn(0) + 2 * view.frameWidth() + 24)
+        self.setToolTip(self.currentText())
         self.blockSignals(False)
 
     def _on_devices_changed(self):
