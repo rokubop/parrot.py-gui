@@ -63,6 +63,7 @@ class DeviceCombo(QComboBox):
             self.device_pick.follow_system_default()
         else:
             self.device_pick.pick(entry)
+        self.setToolTip(self.currentText())
         self._own_change = True
         try:
             self.app_state.audio_devices_changed.emit()
