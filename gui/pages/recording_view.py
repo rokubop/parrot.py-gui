@@ -141,7 +141,7 @@ class RecordingView(QWidget):
         header = QHBoxLayout()
         back_btn = QPushButton("← Back to Sounds")
         back_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        back_btn.clicked.connect(self._on_finish)
+        back_btn.clicked.connect(self.finish)
         header.addWidget(back_btn)
         self.title = QLabel("")
         self.title.setStyleSheet(components.heading_style("title"))
@@ -195,7 +195,7 @@ class RecordingView(QWidget):
         self.finish_btn.setObjectName("primaryAction")
         self.finish_btn.setMinimumWidth(130)
         self.finish_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.finish_btn.clicked.connect(self._on_finish)
+        self.finish_btn.clicked.connect(self.finish)
         controls.addWidget(self.finish_btn)
         root.addLayout(controls)
 
@@ -222,8 +222,6 @@ class RecordingView(QWidget):
             form.addRow(caption_label, value)
         group.setMaximumWidth(280)
         return group
-
-    # ---- state ---------------------------------------------------------
 
     def _focus_record_before_hiding(self):
         """Before the card or Start over hides: else Qt hands focus to the
@@ -275,8 +273,6 @@ class RecordingView(QWidget):
         self.state_label.setStyleSheet(
             f"color: {colour or theme.colors()['text_dim']}; font-weight: bold;")
         self.waveform.set_trace_color(trace)
-        # The accent only once there is a recording: on an empty screen it
-        # points at the one thing you can't have meant yet
         self.finish_btn.setStyleSheet(components.primary_button_style() if has_recording else "")
         self.finish_btn.setIcon(icons.check(theme.colors()["accent_text"] if has_recording else None))
         self.finish_btn.setToolTip("The recording is already saved to the sound" if has_recording
@@ -323,8 +319,6 @@ class RecordingView(QWidget):
                 action(self._recording_card)
             return
         super().keyPressEvent(event)
-
-    # ---- recording -----------------------------------------------------
 
     def _on_record(self):
         if self._busy():
@@ -467,8 +461,6 @@ class RecordingView(QWidget):
         self._append_worker.deleteLater()
         self._append_worker = None
 
-    # ---- review --------------------------------------------------------
-
     def _review(self):
         """The recording as Sounds shows it."""
         self._recording_card_drop()
@@ -537,8 +529,6 @@ class RecordingView(QWidget):
         self._reset()
         self.hint.setText("Recording deleted. Record again when you're ready.")
 
-    # ---- live status ---------------------------------------------------
-
     def _count_sound(self, _frame, detected):
         """Rising edges of the detection flag. Provisional: Pause re-detects."""
         if detected and not self._was_detected:
@@ -571,12 +561,6 @@ class RecordingView(QWidget):
         self.quantity_value.setStyleSheet(
             f"color: {theme.QUANTITY_COLORS.get(quantity, theme.colors()['text_bright'])}; "
             f"font-weight: bold;")
-
-    # ---- leaving -------------------------------------------------------
-
-    def _on_finish(self):
-        """Back and Finish both: the recording is already in the sound."""
-        self.finish()
 
     def finish(self):
         """Leave, keeping what was recorded. A stretch still recording or being
