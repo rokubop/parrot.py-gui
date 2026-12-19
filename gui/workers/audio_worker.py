@@ -80,7 +80,10 @@ class AudioWorker(QThread):
         except Exception as exc:
             # Opened but won't run, e.g. unplugged in between
             stream.close()
-            delete_wav(wav_path)
+            try:
+                delete_wav(wav_path)
+            except OSError:
+                pass
             self.failed.emit(f"Couldn't start {mic_name or f'mic {self.mic_index}'} ({exc}).")
             return
         self.wav_path = wav_path

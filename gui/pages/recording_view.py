@@ -119,6 +119,8 @@ class RecordingView(QWidget):
         self._mic_slow_timer = QTimer(self)
         self._mic_slow_timer.setSingleShot(True)
         self._mic_slow_timer.timeout.connect(self._on_mic_slow)
+        # A new Output, or a Rescan, stops the card's playback
+        app_state.audio_devices_changed.connect(self._stop_playback)
         self._setup_ui()
 
     def start_for(self, label):
