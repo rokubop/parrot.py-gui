@@ -103,6 +103,9 @@ class AudioWorker(QThread):
                         self.frame_level.emit(float(frames[-1].dBFS))
                     self.status_updated.emit(recorder.get_detection_state())
                 time.sleep(0.001)
+        except Exception as exc:
+            # e.g. disk full on a write. Raising out of run() aborts the app
+            print(f"AudioWorker: recording {wav_path} stopped: {exc}")
         finally:
             try:
                 # Else stop() drops 0-14 unwritten frames: an end that varies by
@@ -110,15 +113,18 @@ class AudioWorker(QThread):
                 recorder.persist_total_wav_file()
                 recorder.clear(STOP_CLICK_SECONDS)
                 recorder.stop()
+                stream.close()
             except Exception as exc:
                 # The view waits on recording_finished. Without an srt the
                 # card says not segmented
                 print(f"AudioWorker: saving {wav_path} failed: {exc}")
-            stream.close()
             if not os.path.exists(wav_path):
                 # Nothing recorded: the recorder drops the wav but still writes
                 # its srt and thresholds, which would be orphans
-                delete_wav(wav_path)
+                try:
+                    delete_wav(wav_path)
+                except OSError:
+                    pass
             self.recording_finished.emit(wav_path, srt_path)
 
     def request_stop(self):

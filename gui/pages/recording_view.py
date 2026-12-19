@@ -3,7 +3,7 @@ import time
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
-    QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton,
+    QApplication, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton,
     QSizePolicy, QVBoxLayout, QWidget, QWIDGETSIZE_MAX
 )
 from config.config import MS_PER_FRAME
@@ -220,7 +220,14 @@ class RecordingView(QWidget):
 
     # ---- state ---------------------------------------------------------
 
+    def _focus_record_if_on_card(self):
+        """Before the card hides or goes: else Qt hands focus to the next
+        widget in the window, the Home tab, and Space leaves the view."""
+        if self.card_panel.isAncestorOf(QApplication.focusWidget()):
+            self.record_btn.setFocus()
+
     def _reset(self):
+        self._focus_record_if_on_card()
         self._recording_card_drop()
         self._recording_wav = None
         self._mic_lock(False)
@@ -323,6 +330,7 @@ class RecordingView(QWidget):
             self.hint.setText("No microphone found. Plug one in, then Rescan in the Audio menu.")
             return
         self._mic_lock(True)
+        self._focus_record_if_on_card()
         self._stop_playback()
         self._seed_waveform()
         self._live_sound_count = 0
@@ -449,7 +457,7 @@ class RecordingView(QWidget):
     # ---- review --------------------------------------------------------
 
     def _review(self):
-        """The recording as Sounds shows it, re-detected from 0:00."""
+        """The recording as Sounds shows it."""
         self._recording_card_drop()
         srt_path = next((r["srt_path"] for r in recordings.get_recordings(self._label)
                          if r["wav_path"] == self._recording_wav), None)
@@ -474,8 +482,7 @@ class RecordingView(QWidget):
             self._recording_card.play_btn.setFocus()
 
     def _summary_show(self, srt_path):
-        """Pause re-detects the recording from 0:00, so the live counts are
-        replaced by what is now in its srt."""
+        """The live counts, replaced by what is now in its srt."""
         ranges = []
         if srt_path and os.path.isfile(srt_path):
             ranges = get_label_ranges_in_srt(self._label, srt_path, MS_PER_FRAME)
