@@ -3,7 +3,7 @@ import time
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
-    QApplication, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton,
+    QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton,
     QSizePolicy, QVBoxLayout, QWidget, QWIDGETSIZE_MAX
 )
 from config.config import MS_PER_FRAME
@@ -69,7 +69,7 @@ class RecordingView(QWidget):
     sound from its first stretch on, so leaving any time keeps it.
 
     ┌ header ──────────────────────────────────────────────────────────────┐
-    │ back_btn  title  state_label                    mic_combo  mic_note  │
+    │ back_btn  title  state_label                              mic_combo  │
     ├──────────────────────────────────────────────────────┬───────────────┤
     │ waveform while recording, recording_card while paused│ status_panel  │
     │                                                      │               │
@@ -126,7 +126,9 @@ class RecordingView(QWidget):
     def start_for(self, label):
         self._label = label
         self._open = True
-        self.title.setText(f"Record:  {label}")
+        # Short, or a long name sets the window's minimum width
+        short = label if len(label) <= 30 else label[:29] + "…"
+        self.title.setText(f"Record:  {short}")
         self.mic_combo.fill()
         self._reset()
         self.record_btn.setFocus()
@@ -157,9 +159,6 @@ class RecordingView(QWidget):
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.mic_combo.setMinimumContentsLength(32)
         header.addWidget(self.mic_combo)
-        self.mic_note = QLabel("")
-        self.mic_note.setStyleSheet(f"color: {theme.colors()['text_dim']};")
-        header.addWidget(self.mic_note)
         root.addLayout(header)
 
         center = QHBoxLayout()
@@ -226,14 +225,15 @@ class RecordingView(QWidget):
 
     # ---- state ---------------------------------------------------------
 
-    def _focus_record_if_on_card(self):
-        """Before the card hides or goes: else Qt hands focus to the next
-        widget in the window, the Home tab, and Space leaves the view."""
-        if self.card_panel.isAncestorOf(QApplication.focusWidget()):
+    def _focus_record_before_hiding(self):
+        """Before the card or Start over hides: else Qt hands focus to the
+        next widget, the Home tab or Finish, and Space leaves the view."""
+        focus = self.window().focusWidget()
+        if focus is self.start_over_btn or self.card_panel.isAncestorOf(focus):
             self.record_btn.setFocus()
 
     def _reset(self):
-        self._focus_record_if_on_card()
+        self._focus_record_before_hiding()
         self._recording_card_drop()
         self._recording_wav = None
         self._mic_lock(False)
@@ -287,7 +287,8 @@ class RecordingView(QWidget):
         self.start_over_btn.setVisible(has_recording)
         self.start_over_btn.setEnabled(state == REVIEW)
         self.mic_combo.setEnabled(not audio_devices.mic_locked)
-        self.mic_note.setText("locked for this recording" if audio_devices.mic_locked else "")
+        self.mic_combo.setToolTip(self.mic_combo.currentText()
+                                  + ("\nLocked for this recording" if audio_devices.mic_locked else ""))
         self.keybindings_changed.emit()
 
     def _set_busy(self, busy, text=""):
@@ -339,7 +340,7 @@ class RecordingView(QWidget):
             self.hint.setText("No microphone found. Plug one in, then Rescan in the Audio menu.")
             return
         self._mic_lock(True)
-        self._focus_record_if_on_card()
+        self._focus_record_before_hiding()
         self._stop_playback()
         self._seed_waveform()
         self._live_sound_count = 0
@@ -487,7 +488,7 @@ class RecordingView(QWidget):
         self._summary_show(srt_path)
         # Space plays: Resume, focused since Record, would take it. Or the
         # clicked waveform, which hides
-        focus = QApplication.focusWidget()
+        focus = self.window().focusWidget()
         give_play_focus = focus is self.record_btn or self.waveform.isAncestorOf(focus)
         self._set_state(REVIEW)
         if give_play_focus:
