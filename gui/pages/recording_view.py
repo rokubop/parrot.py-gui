@@ -2,6 +2,7 @@ import os
 import time
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton,
     QSizePolicy, QVBoxLayout, QWidget, QWIDGETSIZE_MAX
@@ -21,9 +22,8 @@ from lib.print_status import get_quantity_rating, QUANTITIES
 from lib.srt import get_label_ranges_in_srt
 from lib.wav import read_wav, wav_duration, UnreadableWav, INT16_FULL_SCALE
 
-# The recording's card, while paused
+# The recording's card, while paused. Space is a shortcut
 CARD_KEYS = (
-    (keys.unmodified(Qt.Key.Key_Space),   RecordingCard.toggle_play),
     (keys.is_go_to_start,                 RecordingCard.go_to_start),
     (keys.unmodified(Qt.Key.Key_Left),    RecordingCard.seek_back),
     (keys.unmodified(Qt.Key.Key_Right),   RecordingCard.seek_forward),
@@ -100,6 +100,7 @@ class RecordingView(QWidget):
         self._recording_wav = None
         self._recording_card = None
         self._leave_when_saved = False
+        self._saving = False            # a stretch is being written or appended
         self._state = IDLE
         self._stream_live = False
         self._recorded_seconds = 0.0
@@ -193,6 +194,11 @@ class RecordingView(QWidget):
         controls.addWidget(self.finish_btn)
         root.addLayout(controls)
 
+        # A shortcut, not keyPressEvent: a focused button would take Space first
+        self.space_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
+        self.space_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.space_shortcut.activated.connect(self._on_space)
+
     def _status_panel_build(self):
         group = QGroupBox("Live status")
         form = QFormLayout(group)
@@ -269,20 +275,24 @@ class RecordingView(QWidget):
         self.card_panel.setVisible(state == REVIEW)
         self.start_over_btn.setVisible(has_recording)
         self.start_over_btn.setEnabled(state == REVIEW)
+        # Before the first stretch a focused control keeps Space, e.g. the mic list
+        self.space_shortcut.setEnabled(state != IDLE)
         self.mic_combo.setEnabled(not audio_devices.mic_locked)
         self.mic_note.setText("locked for this recording" if audio_devices.mic_locked else "")
         self.keybindings_changed.emit()
 
     def _set_busy(self, busy, text=""):
-        """Saving or appending a stretch: the recording's files are being written."""
-        self.record_btn.setEnabled(not busy)
-        self.finish_btn.setEnabled(not busy)
-        self.start_over_btn.setEnabled(not busy and self._state == REVIEW)
+        """Saving or appending a stretch. Buttons stay enabled, or focus would
+        jump to Back: clicks are ignored instead, and Finish waits for it."""
+        self._saving = busy
         if busy:
             self.hint.setText(text)
 
     def _busy(self):
-        return not self.record_btn.isEnabled()
+        return self._saving
+
+    def is_saving(self):
+        return self.worker is not None or self._append_worker is not None
 
     def keybinding_hint(self):
         if self._state == RECORDING:
@@ -292,12 +302,13 @@ class RecordingView(QWidget):
                     "  ·  Z zoom  ·  Esc deselect/start")
         return ""
 
-    def keyPressEvent(self, event):
-        """Space and the card's keys, unless a focused control takes them:
-        a focused button presses on Space."""
-        if self._state == RECORDING and keys.unmodified(Qt.Key.Key_Space)(event):
+    def _on_space(self):
+        if self._state == RECORDING:
             self._pause()
-            return
+        elif self._state == REVIEW and self._recording_card is not None and not self._busy():
+            self._recording_card.toggle_play()
+
+    def keyPressEvent(self, event):
         action = next((action for matches, action in CARD_KEYS if matches(event)), None)
         if self._state == REVIEW and self._recording_card is not None and action is not None:
             if not event.isAutoRepeat() or action in CARD_ACTIONS_THAT_REPEAT:
@@ -394,18 +405,17 @@ class RecordingView(QWidget):
         else:
             self._set_busy(True, "Adding it to the recording…")
             self._append_worker = AppendWorker(self._recording_wav, wav_path, self._label, self)
-            self._append_worker.appended.connect(lambda _srt: self._on_appended())
+            self._append_worker.appended.connect(self._on_appended)
             self._append_worker.failed.connect(self._on_append_failed)
             self._append_worker.start()
 
-    def _on_appended(self):
+    def _on_appended(self, _srt_path):
         self._append_worker_finish()
         self._after_stretch()
 
     def _on_append_failed(self, message):
         self._append_worker_finish()
-        QMessageBox.warning(self, "Couldn't add to the recording",
-                            f"{message}\nWhat you just recorded is kept as its own recording.")
+        QMessageBox.warning(self, "Couldn't add to the recording", message)
         self._after_stretch()
 
     def _on_failed(self, message):
@@ -568,9 +578,16 @@ class RecordingView(QWidget):
         self.done.emit(self._label)
 
     def shutdown(self):
-        """Before the app quits. A stretch mid-save would lose its srt."""
+        """Before the app quits. A stretch mid-save would lose its srt, and
+        one not yet appended would stay a recording of its own."""
         if self.worker is not None:
             self.worker.request_stop()
             self.worker.wait()
+            stretch_wav = self.worker.wav_path
+            if self._recording_wav and stretch_wav and os.path.isfile(stretch_wav):
+                try:
+                    recordings.append_recording(self._recording_wav, stretch_wav, self._label)
+                except Exception:
+                    pass
         if self._append_worker is not None:
             self._append_worker.wait()

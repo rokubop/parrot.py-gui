@@ -284,9 +284,12 @@ def append_recording(wav_path: str, stretch_wav: str, label: str) -> str:
         if stretch.getparams()[:3] != params[:3]:
             raise ValueError("The two recordings are in different formats")
         audio = recording.readframes(recording.getnframes()) + stretch.readframes(stretch.getnframes())
-    with wave.open(wav_path, "wb") as recording:
+    # Via a temp file: a failed write must not empty the recording
+    temp = wav_path + ".tmp"
+    with wave.open(temp, "wb") as recording:
         recording.setparams(params)
         recording.writeframes(audio)
+    os.replace(temp, wav_path)
     delete_wav(stretch_wav)
 
     base = _recording_name(wav_path)

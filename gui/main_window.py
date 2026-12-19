@@ -1,5 +1,5 @@
 from PyQt6.QtWidgets import (QMainWindow, QToolBar, QStackedWidget, QApplication,
-                             QStatusBar, QLabel, QSizePolicy, QWidget)
+                             QStatusBar, QLabel, QSizePolicy, QWidget, QMessageBox)
 from PyQt6.QtGui import QAction, QActionGroup
 from PyQt6.QtCore import Qt
 from gui import theme
@@ -118,6 +118,11 @@ class MainWindow(QMainWindow):
         # Or the mic records it
         self.sounds_page.stop_playback()
         view = self._recording_view_get()
+        if view.is_saving():
+            # Left mid stretch by switching tabs: it joins its own recording first
+            QMessageBox.information(self, "Add recording",
+                                    "Still saving the last recording. Try again in a moment.")
+            return
         view.start_for(label)
         self.page_stack.setCurrentWidget(view)
 

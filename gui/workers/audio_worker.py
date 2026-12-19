@@ -32,12 +32,21 @@ class AudioWorker(QThread):
         self.label = label
         self.mic_index = mic_index
         self.previous_detected_ms = previous_detected_ms
+        self.wav_path = ""
         self._stop_requested = False
+
+    def _free_recording_paths(self):
+        """A Resume within a second of the last stretch would get its name"""
+        seconds = int(time.time())
+        while True:
+            wav_path, srt_path = create_recording_paths(self.label, self.mic_index, str(seconds))
+            if not os.path.exists(wav_path):
+                return wav_path, srt_path
+            seconds += 1
 
     def run(self):
         try:
-            wav_path, srt_path = create_recording_paths(
-                self.label, self.mic_index, str(int(time.time())))
+            wav_path, srt_path = self._free_recording_paths()
         except OSError as exc:
             self.failed.emit(f"Couldn't create the recording ({exc.strerror or exc}).")
             return
@@ -71,6 +80,7 @@ class AudioWorker(QThread):
             delete_wav(wav_path)
             self.failed.emit(f"Couldn't start {mic_name or f'mic {self.mic_index}'} ({exc}).")
             return
+        self.wav_path = wav_path
         warmup = StreamWarmup()
         try:
             ready = False
@@ -91,9 +101,14 @@ class AudioWorker(QThread):
                     self.status_updated.emit(recorder.get_detection_state())
                 time.sleep(0.001)
         finally:
-            # stop() drops the last 0-14 frames, up to 210 ms of each stretch
-            recorder.persist_total_wav_file()
-            recorder.stop()
+            try:
+                # stop() drops the last 0-14 frames, up to 210 ms of each stretch
+                recorder.persist_total_wav_file()
+                recorder.stop()
+            except Exception as exc:
+                # The view waits on recording_finished. Without an srt the
+                # card says not segmented
+                print(f"AudioWorker: saving {wav_path} failed: {exc}")
             stream.close()
             if not os.path.exists(wav_path):
                 # Nothing recorded: the recorder drops the wav but still writes
