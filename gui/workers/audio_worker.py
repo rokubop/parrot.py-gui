@@ -13,6 +13,9 @@ from lib.typing import DetectionLabel, DetectionState
 from lib.stream_recorder import StreamRecorder
 from lib.stream_warmup import StreamWarmup
 
+# Cut from the end of every stretch: the key or mouse click that stopped it
+STOP_CLICK_SECONDS = 0.25
+
 
 class AudioWorker(QThread):
     """Records one stretch of `label` from mic `mic_index`, as the CLI does: a
@@ -102,8 +105,10 @@ class AudioWorker(QThread):
                 time.sleep(0.001)
         finally:
             try:
-                # stop() drops the last 0-14 frames, up to 210 ms of each stretch
+                # Else stop() drops 0-14 unwritten frames: an end that varies by
+                # up to 210 ms
                 recorder.persist_total_wav_file()
+                recorder.clear(STOP_CLICK_SECONDS)
                 recorder.stop()
             except Exception as exc:
                 # The view waits on recording_finished. Without an srt the

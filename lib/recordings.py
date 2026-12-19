@@ -286,10 +286,14 @@ def append_recording(wav_path: str, stretch_wav: str, label: str) -> str:
         audio = recording.readframes(recording.getnframes()) + stretch.readframes(stretch.getnframes())
     # Via a temp file: a failed write must not empty the recording
     temp = wav_path + ".tmp"
-    with wave.open(temp, "wb") as recording:
-        recording.setparams(params)
-        recording.writeframes(audio)
-    os.replace(temp, wav_path)
+    try:
+        with wave.open(temp, "wb") as recording:
+            recording.setparams(params)
+            recording.writeframes(audio)
+        os.replace(temp, wav_path)
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
     delete_wav(stretch_wav)
 
     base = _recording_name(wav_path)

@@ -2,7 +2,6 @@ import os
 import time
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton,
     QSizePolicy, QVBoxLayout, QWidget, QWIDGETSIZE_MAX
@@ -22,8 +21,9 @@ from lib.print_status import get_quantity_rating, QUANTITIES
 from lib.srt import get_label_ranges_in_srt
 from lib.wav import read_wav, wav_duration, UnreadableWav, INT16_FULL_SCALE
 
-# The recording's card, while paused. Space is a shortcut
+# The recording's card, while paused
 CARD_KEYS = (
+    (keys.unmodified(Qt.Key.Key_Space),   RecordingCard.toggle_play),
     (keys.is_go_to_start,                 RecordingCard.go_to_start),
     (keys.unmodified(Qt.Key.Key_Left),    RecordingCard.seek_back),
     (keys.unmodified(Qt.Key.Key_Right),   RecordingCard.seek_forward),
@@ -194,11 +194,6 @@ class RecordingView(QWidget):
         controls.addWidget(self.finish_btn)
         root.addLayout(controls)
 
-        # A shortcut, not keyPressEvent: a focused button would take Space first
-        self.space_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
-        self.space_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        self.space_shortcut.activated.connect(self._on_space)
-
     def _status_panel_build(self):
         group = QGroupBox("Live status")
         form = QFormLayout(group)
@@ -275,8 +270,6 @@ class RecordingView(QWidget):
         self.card_panel.setVisible(state == REVIEW)
         self.start_over_btn.setVisible(has_recording)
         self.start_over_btn.setEnabled(state == REVIEW)
-        # Before the first stretch a focused control keeps Space, e.g. the mic list
-        self.space_shortcut.setEnabled(state != IDLE)
         self.mic_combo.setEnabled(not audio_devices.mic_locked)
         self.mic_note.setText("locked for this recording" if audio_devices.mic_locked else "")
         self.keybindings_changed.emit()
@@ -302,13 +295,11 @@ class RecordingView(QWidget):
                     "  ·  Z zoom  ·  Esc deselect/start")
         return ""
 
-    def _on_space(self):
-        if self._state == RECORDING:
-            self._pause()
-        elif self._state == REVIEW and self._recording_card is not None and not self._busy():
-            self._recording_card.toggle_play()
-
     def keyPressEvent(self, event):
+        """Space and the card's keys. A focused button takes Space first."""
+        if self._state == RECORDING and keys.unmodified(Qt.Key.Key_Space)(event):
+            self._pause()
+            return
         action = next((action for matches, action in CARD_KEYS if matches(event)), None)
         if self._state == REVIEW and self._recording_card is not None and action is not None:
             if not event.isAutoRepeat() or action in CARD_ACTIONS_THAT_REPEAT:
@@ -367,6 +358,9 @@ class RecordingView(QWidget):
         self.waveform.seed_live((samples * INT16_FULL_SCALE).astype(np.int16))
 
     def _on_stream_ready(self):
+        if self._busy():
+            # Queued before Pause
+            return
         self._stop_wait_timers()
         self._stream_live = True
         self.waveform.clear_message()
@@ -473,7 +467,11 @@ class RecordingView(QWidget):
             self._recording_card.audio_graph.setMinimumHeight(RecordingCard.AUDIO_GRAPH_HEIGHT)
             self._recording_card.audio_graph.setMaximumHeight(QWIDGETSIZE_MAX)
         self._summary_show(srt_path)
+        # Space plays: Resume, focused since Record, would take it
+        had_focus = self.record_btn.hasFocus()
         self._set_state(REVIEW)
+        if had_focus:
+            self._recording_card.play_btn.setFocus()
 
     def _summary_show(self, srt_path):
         """Pause re-detects the recording from 0:00, so the live counts are
