@@ -98,8 +98,8 @@ class AudioWorker(QThread):
                     recorder.add_audio_frame(frame)
                     frames = recorder.detection_frames
                     self.frame_recorded.emit(frame, bool(frames and frames[-1].positive))
-                    # power is 0 on the first frame, which has no window behind it
-                    if frames and frames[-1].power:
+                    # The first frame has no window behind it
+                    if len(frames) > 1:
                         self.frame_level.emit(float(frames[-1].dBFS))
                     self.status_updated.emit(recorder.get_detection_state())
                 time.sleep(0.001)
@@ -113,11 +113,14 @@ class AudioWorker(QThread):
                 recorder.persist_total_wav_file()
                 recorder.clear(STOP_CLICK_SECONDS)
                 recorder.stop()
-                stream.close()
             except Exception as exc:
                 # The view waits on recording_finished. Without an srt the
                 # card says not segmented
                 print(f"AudioWorker: saving {wav_path} failed: {exc}")
+            try:
+                stream.close()
+            except Exception:
+                pass
             if not os.path.exists(wav_path):
                 # Nothing recorded: the recorder drops the wav but still writes
                 # its srt and thresholds, which would be orphans

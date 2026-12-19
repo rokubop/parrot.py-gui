@@ -396,6 +396,7 @@ class SoundsPage(QWidget):
         # Short, or a long name pushes View off the header
         short = label if len(label) <= 18 else label[:17] + "…"
         self.add_recording_btn.setText(f"+ Add recording to “{short}”")
+        self.add_recording_btn.setAccessibleName(f"Add recording to {label}")
         count = len(recordings)
         recorded_s = sum(wav_duration(r["wav_path"]) for r in recordings)
         detected_ms = self.app_state.get_label_duration_ms(label)

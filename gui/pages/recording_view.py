@@ -39,7 +39,7 @@ IDLE, RECORDING, REVIEW = "idle", "recording", "review"
 STATES = {
     IDLE:      ("Record", "#c0463f", "● Ready",     None,      (90, 230, 150)),
     RECORDING: ("Pause",  None,      "● Recording", "#e0534f", (224, 83, 79)),
-    REVIEW:    ("Resume", "#3a8f55", "● Paused",    "#e0b020", (224, 176, 32)),
+    REVIEW:    ("Resume", "#2f7d48", "● Paused",    "#e0b020", (224, 176, 32)),
 }
 
 
@@ -400,7 +400,7 @@ class RecordingView(QWidget):
         self._worker_finish()
         if not os.path.isfile(wav_path):
             # Stopped before the mic delivered: the worker removed the empty files
-            self._after_stretch("Nothing recorded, the mic had not started yet.")
+            self._after_stretch("Nothing recorded.")
         elif self._recording_wav is None:
             self._recording_wav = wav_path
             self._after_stretch()
@@ -475,10 +475,12 @@ class RecordingView(QWidget):
             self._recording_card.audio_graph.setMinimumHeight(RecordingCard.AUDIO_GRAPH_HEIGHT)
             self._recording_card.audio_graph.setMaximumHeight(QWIDGETSIZE_MAX)
         self._summary_show(srt_path)
-        # Space plays: Resume, focused since Record, would take it
-        had_focus = self.record_btn.hasFocus()
+        # Space plays: Resume, focused since Record, would take it. Or the
+        # clicked waveform, which hides
+        focus = QApplication.focusWidget()
+        give_play_focus = focus is self.record_btn or self.waveform.isAncestorOf(focus)
         self._set_state(REVIEW)
-        if had_focus:
+        if give_play_focus:
             self._recording_card.play_btn.setFocus()
 
     def _summary_show(self, srt_path):
