@@ -139,7 +139,11 @@ class MainWindow(QMainWindow):
     def _close_recording_view(self, label):
         self.sounds_page.select_sound(label)
         if self.page_stack.currentWidget() is self.recording_view:
+            had_focus = self.recording_view.isAncestorOf(self.focusWidget())
             self.page_stack.setCurrentWidget(self.sounds_page)
+            # Else it falls to the Home tab
+            if had_focus:
+                self.sounds_page.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _on_page_changed(self, _index):
         # Recording goes on only while it is on screen

@@ -435,6 +435,8 @@ class RecordingView(QWidget):
         self._worker_finish()
         self._stop_wait_timers()
         self.waveform.clear_message()
+        if self._recording_wav is not None:
+            message += " Finish to pick another mic."
         self._after_stretch(message)
 
     def _after_stretch(self, message=None):
