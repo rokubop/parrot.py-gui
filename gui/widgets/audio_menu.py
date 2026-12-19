@@ -1,17 +1,74 @@
-"""Audio button in the toolbar: the one place playback is picked.
+"""Audio button in the toolbar: where the microphone and playback are
+picked. The record screen also shows the microphone, before the first stretch.
 
 Relists on every open. Only Rescan sees hardware plugged in since launch.
 """
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (QApplication, QComboBox, QFormLayout, QFrame,
-                             QHBoxLayout, QPushButton, QToolButton)
+                             QHBoxLayout, QLabel, QPushButton, QToolButton)
 
 from gui import icons, theme
 from gui.services import audio_devices
 
 
 _SYSTEM_DEFAULT_ENTRY = -1
+
+
+class DeviceCombo(QComboBox):
+    """`device_pick`'s devices, headed by "System default (<device>)". A pick
+    here shows in every other combo on the same device_pick."""
+
+    def __init__(self, device_pick, accessible_name, app_state, parent=None):
+        super().__init__(parent)
+        self.device_pick = device_pick
+        self.app_state = app_state
+        self._own_change = False
+        self.setAccessibleName(accessible_name)
+        self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.currentIndexChanged.connect(self._on_changed)
+        app_state.audio_devices_changed.connect(self._on_devices_changed)
+
+    def fill(self):
+        pick = self.device_pick
+        default_name = pick.device_name(pick.system_default_index())
+        self.blockSignals(True)
+        self.clear()
+        self.addItem(f"System default ({default_name})" if default_name
+                     else "System default", _SYSTEM_DEFAULT_ENTRY)
+        for i, device_name in pick.devices():
+            self.addItem(device_name, i)
+        if not pick.following_system_default() and self.findData(pick.index) < 0:
+            # On another host API, e.g. the CLI's config names a WASAPI mic
+            self.addItem(pick.name(), pick.index)
+        self.setCurrentIndex(0 if pick.following_system_default()
+                             else self.findData(pick.index))
+        self.setMaxVisibleItems(self.count())
+        # Full names in the open list, however narrow the combo
+        view = self.view()
+        view.setMinimumWidth(view.sizeHintForColumn(0) + 2 * view.frameWidth() + 24)
+        self.setToolTip(self.currentText())
+        self.blockSignals(False)
+
+    def _on_devices_changed(self):
+        # Skips its own pick: no clearing a combo inside its currentIndexChanged
+        if self.isVisible() and not self._own_change:
+            self.fill()
+
+    def _on_changed(self, _index):
+        entry = self.currentData()
+        if entry is None:
+            return
+        if entry == _SYSTEM_DEFAULT_ENTRY:
+            self.device_pick.follow_system_default()
+        else:
+            self.device_pick.pick(entry)
+        self.setToolTip(self.currentText())
+        self._own_change = True
+        try:
+            self.app_state.audio_devices_changed.emit()
+        finally:
+            self._own_change = False
 
 
 class AudioPanel(QFrame):
@@ -29,11 +86,12 @@ class AudioPanel(QFrame):
         form = QFormLayout(self)
         form.setContentsMargins(18, 16, 18, 16)
         form.setSpacing(8)
-        self.output_combo = QComboBox()
-        self.output_combo.setAccessibleName("Output")
-        self.output_combo.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self.output_combo.currentIndexChanged.connect(self._on_output_changed)
+        self.mic_combo = DeviceCombo(audio_devices.mic, "Microphone", app_state)
+        form.addRow("Microphone", self.mic_combo)
+        self.mic_lock_note = QLabel("Locked while recording. Finish to change it.")
+        self.mic_lock_note.setStyleSheet(f"color: {t['text_dim']};")
+        form.addRow("", self.mic_lock_note)
+        self.output_combo = DeviceCombo(audio_devices.output, "Output", app_state)
         form.addRow("Output", self.output_combo)
         self.rescan_btn = QPushButton(" Rescan devices")   # space after the icon
         self.rescan_btn.setIcon(icons.restart())
@@ -67,10 +125,10 @@ class AudioPanel(QFrame):
         super().mousePressEvent(event)
 
     def open_below(self):
-        self._fill_output_combo()
+        self._fill()
         self._place()
         self.show()
-        self.output_combo.setFocus()
+        (self.output_combo if audio_devices.mic_locked else self.mic_combo).setFocus()
 
     def _place(self):
         """Fit to content, right-aligned under the button, on screen."""
@@ -83,20 +141,14 @@ class AudioPanel(QFrame):
         y = min(corner.y() + 2, screen.bottom() - self.height())
         self.move(x, y)
 
-    def _fill_output_combo(self):
-        combo = self.output_combo
-        default_name = audio_devices.device_name(
-            audio_devices.system_default_index())
-        combo.blockSignals(True)
-        combo.clear()
-        combo.addItem(f"System default ({default_name})" if default_name
-                      else "System default", _SYSTEM_DEFAULT_ENTRY)
-        for i, device_name in audio_devices.output_devices():
-            combo.addItem(device_name, i)
-        combo.setCurrentIndex(0 if audio_devices.following_system_default()
-                              else combo.findData(audio_devices.output_index))
-        combo.setMaxVisibleItems(combo.count())
-        combo.blockSignals(False)
+    def _fill(self):
+        self.mic_combo.fill()
+        self.output_combo.fill()
+        # Rescan takes PortAudio down and back up: undefined with a mic open
+        locked = audio_devices.mic_locked
+        self.mic_combo.setEnabled(not locked)
+        self.rescan_btn.setEnabled(not locked)
+        self.mic_lock_note.setVisible(locked)
 
     def _on_rescan_clicked(self):
         """Blocks the UI ~340 ms on Windows, so repaint the button first."""
@@ -112,21 +164,11 @@ class AudioPanel(QFrame):
             QApplication.restoreOverrideCursor()
             self.rescan_btn.setText(" Rescan devices")
             self.rescan_btn.setEnabled(True)
-        self._fill_output_combo()
+        self._fill()
         self._place()
         self.app_state.audio_devices_changed.emit()
         if had_focus:
             self.rescan_btn.setFocus()
-
-    def _on_output_changed(self, _index):
-        entry = self.output_combo.currentData()
-        if entry is None:
-            return
-        if entry == _SYSTEM_DEFAULT_ENTRY:
-            audio_devices.follow_system_default()
-        else:
-            audio_devices.set_output(entry)
-        self.app_state.audio_devices_changed.emit()
 
 
 class AudioMenu(QToolButton):
@@ -136,11 +178,12 @@ class AudioMenu(QToolButton):
         self.setText("Audio")
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setAccessibleName("Audio devices")
-        self.setAccessibleDescription("Opens the playback device panel")
+        self.setAccessibleDescription("Opens the microphone and playback panel")
         self.panel = AudioPanel(app_state, self)
         self.clicked.connect(self.panel.open_below)
         app_state.audio_devices_changed.connect(self.refresh_tooltip)
         self.refresh_tooltip()
 
     def refresh_tooltip(self):
-        self.setToolTip(f"Playback: {audio_devices.output_name() or 'none'}")
+        self.setToolTip(f"Microphone: {audio_devices.mic.name() or 'none'}\n"
+                        f"Playback: {audio_devices.output.name() or 'none'}")
