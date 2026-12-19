@@ -38,13 +38,18 @@ class MainWindow(QMainWindow):
 
         self.home_page = HomePage(self.app_state, self)
         self.home_page.navigate.connect(self._go_to_page)
+        self.sounds_page = SoundsPage(self.app_state, self)
+        self.sounds_page.record_requested.connect(self._open_recording_view)
         self.pages = {
             "Home": self.home_page,
-            "Sounds": SoundsPage(self.app_state, self),
+            "Sounds": self.sounds_page,
             "Models": ModelsPage(self.app_state, self),
         }
         for page in self.pages.values():
             self.page_stack.addWidget(page)
+        # Built on first use
+        self.recording_view = None
+        self.page_stack.currentChanged.connect(self._on_page_changed)
 
         toolbar = QToolBar("Navigation")
         toolbar.setMovable(False)
@@ -100,7 +105,6 @@ class MainWindow(QMainWindow):
         screen reader announces where it landed instead of just "checked"."""
         page = self.pages[name]
         self.page_stack.setCurrentWidget(page)
-        self._refresh_keys_label()
         if focus_page and page.focusProxy():
             page.setFocus(Qt.FocusReason.TabFocusReason)
 
@@ -108,3 +112,32 @@ class MainWindow(QMainWindow):
         """The shown page's keys, from its keybinding_hint(), if it has one."""
         hint = getattr(self.page_stack.currentWidget(), "keybinding_hint", None)
         self.keys_label.setText(hint() if callable(hint) else "")
+
+    def _open_recording_view(self, label):
+        """A sub-view of Sounds: the Sounds tab stays checked."""
+        # Or the mic records it
+        self.sounds_page.stop_playback()
+        view = self._recording_view_get()
+        view.start_for(label)
+        self.page_stack.setCurrentWidget(view)
+
+    def _recording_view_get(self):
+        if self.recording_view is None:
+            from gui.pages.recording_view import RecordingView
+            self.recording_view = RecordingView(self.app_state, self)
+            self.recording_view.done.connect(self._close_recording_view)
+            self.recording_view.keybindings_changed.connect(self._refresh_keys_label)
+            self.page_stack.addWidget(self.recording_view)
+            QApplication.instance().aboutToQuit.connect(self.recording_view.shutdown)
+        return self.recording_view
+
+    def _close_recording_view(self, label):
+        self.sounds_page.select_sound(label)
+        if self.page_stack.currentWidget() is self.recording_view:
+            self.page_stack.setCurrentWidget(self.sounds_page)
+
+    def _on_page_changed(self, _index):
+        # Recording goes on only while it is on screen
+        if self.recording_view is not None and self.page_stack.currentWidget() is not self.recording_view:
+            self.recording_view.finish()
+        self._refresh_keys_label()

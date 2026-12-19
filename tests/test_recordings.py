@@ -3,8 +3,11 @@ import shutil
 import sys
 import tempfile
 import unittest
+import wave
 from datetime import datetime
 from unittest import mock
+
+import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -163,6 +166,18 @@ class TestCreateLabel(LabelsFolder):
                            recordings.create_label, "pop")
 
 
+class TestCreateRecordingPaths(RecordingsFolder):
+
+    def test_read_back_by_get_recordings(self):
+        wav, srt = recordings.create_recording_paths("pop", 1, "1786747776")
+        self.assertEqual(wav, os.path.join(self.dir, "pop", "source", "mici_1__1786747776.wav"))
+        self.assertEqual(srt, os.path.join(self.dir, "pop", "segments", "mici_1__1786747776" + current_v_ending))
+        open(wav, "w").close()
+        open(srt, "w").close()
+        self.assertEqual(recordings.get_recordings("pop"),
+                         [{"filename": "mici_1__1786747776.wav", "wav_path": wav, "srt_path": srt}])
+
+
 class TestRenameLabel(LabelsFolder):
 
     def test_folder_and_the_name_inside_its_files(self):
@@ -311,6 +326,53 @@ class TestDeleteRecording(LabelsFolder):
         wav = os.path.join(self.dir, "pop", "source", "mici_1__17.wav")
         self.assertRefused(recordings.InvalidName.MISSING, recordings.RECORDING, "mici_1__17",
                            recordings.delete_recording, wav)
+
+
+class TestDeleteWav(LabelsFolder):
+
+    def test_one_mic_only(self):
+        wav = self.pop_take()
+        other_mic = self.pop_take("mici_2__17")
+        self.assertEqual(len(recordings.delete_wav(wav)), 3)
+        self.assertEqual(os.listdir(os.path.join(self.dir, "pop", "source")), [os.path.basename(other_mic)])
+
+    def test_segment_files_without_a_wav(self):
+        os.remove(self.pop_take())
+        recordings.delete_wav(os.path.join(self.dir, "pop", "source", "mici_1__17.wav"))
+        self.assertEqual(os.listdir(os.path.join(self.dir, "pop", "segments")), [])
+
+
+class TestAppendRecording(RecordingsFolder):
+
+    def wav(self, name, samples, rate=16000):
+        path = self.touch("pop", "source", name)
+        with wave.open(path, "wb") as f:
+            f.setnchannels(1)
+            f.setsampwidth(2)
+            f.setframerate(rate)
+            f.writeframes(np.asarray(samples, dtype=np.int16).tobytes())
+        return path
+
+    def test_stretch_goes_on_the_end(self):
+        recording = self.wav("mici_1__17.wav", [1] * 1600)
+        stretch = self.wav("mici_1__20.wav", [2] * 800)
+        stretch_srt = self.touch("pop", "segments", "mici_1__20" + current_v_ending)
+        srt = recordings.append_recording(recording, stretch, "pop")
+        with wave.open(recording, "rb") as f:
+            audio = np.frombuffer(f.readframes(f.getnframes()), dtype=np.int16)
+        self.assertEqual(audio.tolist(), [1] * 1600 + [2] * 800)
+        self.assertEqual(srt, os.path.join(self.dir, "pop", "segments", "mici_1__17" + current_v_ending))
+        self.assertTrue(os.path.isfile(srt))
+        self.assertFalse(os.path.exists(stretch) or os.path.exists(stretch_srt))
+
+    def test_different_formats_left_alone(self):
+        recording = self.wav("mici_1__17.wav", [1] * 1600)
+        stretch = self.wav("mici_1__20.wav", [2] * 800, rate=44100)
+        with self.assertRaises(ValueError):
+            recordings.append_recording(recording, stretch, "pop")
+        self.assertTrue(os.path.isfile(stretch))
+        with wave.open(recording, "rb") as f:
+            self.assertEqual(f.getnframes(), 1600)
 
 
 class TestMoveRecording(LabelsFolder):

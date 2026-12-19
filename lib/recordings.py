@@ -4,10 +4,11 @@ import locale
 import os
 import re
 import shutil
+import wave
 from datetime import datetime
-from typing import List
+from typing import List, Tuple
 from config.config import RECORDINGS_FOLDER, MS_PER_FRAME, BACKGROUND_LABEL
-from lib.srt import get_srt_paths, get_srt_path_for_wav, count_label_ms_in_srt
+from lib.srt import get_srt_paths, get_srt_path_for_wav, count_label_ms_in_srt, current_v_ending
 
 def get_label_dir(label):
     return os.path.join(RECORDINGS_FOLDER, label)
@@ -125,6 +126,18 @@ def create_label(name: str) -> str:
     os.makedirs(_source_dir(label))
     os.makedirs(_segments_dir(label))
     return label
+
+def create_recording_paths(label: str, mic_index: int, time_string: str) -> Tuple[str, str]:
+    """Wav and srt paths for a new recording, folders made if missing. Mics
+    recording together share a time_string
+
+    e.g. ("pop", 1, "1786747776") -> ("data/recordings/pop/source/mici_1__1786747776.wav",
+                                      "data/recordings/pop/segments/mici_1__1786747776.v3.srt")
+    """
+    base = f"mici_{mic_index}__{time_string}"
+    os.makedirs(_source_dir(label), exist_ok=True)
+    os.makedirs(_segments_dir(label), exist_ok=True)
+    return os.path.join(_source_dir(label), base + ".wav"), os.path.join(_segments_dir(label), base + current_v_ending)
 
 def rename_label(old: str, new: str) -> str:
     label = clean_name(new)
@@ -249,6 +262,39 @@ def delete_recording(wav_path: str) -> List[str]:
     for path in [f for f in files if f not in wavs] + wavs:
         os.remove(path)
     return files
+
+def delete_wav(wav_path: str) -> List[str]:
+    """One mic's wav and its segment files, not the recording's other mics.
+    Returns them, [] if already gone"""
+    files = _wav_files(wav_path)
+    for path in files[1:] + files[:1]:
+        os.remove(path)
+    return files
+
+def append_recording(wav_path: str, stretch_wav: str, label: str) -> str:
+    """Appends stretch_wav's audio onto wav_path, deletes the stretch's files
+    and re-detects the recording from 0:00. Returns its srt. Both must be in
+    the same format, as two recordings off one mic are
+
+    e.g. a recording paused and resumed: mici_1__17.wav + mici_1__20.wav -> mici_1__17.wav
+    """
+    from lib.stream_processing import process_wav_file
+    with wave.open(wav_path, "rb") as recording, wave.open(stretch_wav, "rb") as stretch:
+        params = recording.getparams()
+        if stretch.getparams()[:3] != params[:3]:
+            raise ValueError("The two recordings are in different formats")
+        audio = recording.readframes(recording.getnframes()) + stretch.readframes(stretch.getnframes())
+    with wave.open(wav_path, "wb") as recording:
+        recording.setparams(params)
+        recording.writeframes(audio)
+    delete_wav(stretch_wav)
+
+    base = _recording_name(wav_path)
+    segments_dir = os.path.join(os.path.dirname(os.path.dirname(wav_path)), "segments")
+    srt_path = os.path.join(segments_dir, base + current_v_ending)
+    process_wav_file(wav_path, srt_path, os.path.join(segments_dir, base + "_comparison.wav"),
+                     os.path.join(segments_dir, base + "_thresholds.txt"), [label])
+    return srt_path
 
 def move_recording(wav_path: str, label: str) -> str:
     """Returns this wav's new path"""

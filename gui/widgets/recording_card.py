@@ -247,7 +247,7 @@ class RecordingCard(QFrame):
                 self._samples[start_sample:end_sample], self._sample_rate)
         except playback.PlaybackError:
             self._show_stopped()
-            device = audio_devices.output_name() or "the playback device"
+            device = audio_devices.output.name() or "the playback device"
             self.playback_failed.emit(
                 f"Couldn't play through {device}. If it was unplugged, plug it "
                 "back in and Rescan devices under Audio, or pick another Output.")

@@ -26,13 +26,14 @@ def _render(draw, colour, size):
     return pixmap
 
 
-def _button_icon(draw, size=14):
+def _button_icon(draw, size=14, colour=None):
+    """colour: for a button that paints its own fill, e.g. white on red"""
     t = theme.colors()
     icon = QIcon()
-    for colour, mode in ((t["text"], QIcon.Mode.Normal),
-                         (t["text_bright"], QIcon.Mode.Active),
-                         (t["disabled_text"], QIcon.Mode.Disabled)):
-        icon.addPixmap(_render(draw, colour, size), mode, QIcon.State.Off)
+    for mode_colour, mode in ((colour or t["text"], QIcon.Mode.Normal),
+                              (colour or t["text_bright"], QIcon.Mode.Active),
+                              (t["disabled_text"], QIcon.Mode.Disabled)):
+        icon.addPixmap(_render(draw, mode_colour, size), mode, QIcon.State.Off)
     return icon
 
 
@@ -71,6 +72,25 @@ def _draw_restart(painter, colour):
     painter.drawPath(head)
 
 
+def _draw_record(painter, colour):
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(colour)
+    painter.drawEllipse(QRectF(0.26, 0.26, 0.48, 0.48))
+
+
+def _draw_check(painter, colour):
+    pen = QPen(colour, 0.14)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    path = QPainterPath()
+    path.moveTo(0.20, 0.52)
+    path.lineTo(0.41, 0.73)
+    path.lineTo(0.80, 0.27)
+    painter.drawPath(path)
+
+
 def play():
     return _button_icon(_draw_play)
 
@@ -92,3 +112,11 @@ def _draw_dots(painter, colour):
 
 def dots(size=13):
     return _button_icon(_draw_dots, size)
+
+
+def record(colour=None):
+    return _button_icon(_draw_record, colour=colour)
+
+
+def check(colour=None):
+    return _button_icon(_draw_check, colour=colour)
