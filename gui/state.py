@@ -136,3 +136,23 @@ class AppState(QObject):
     def move_recording(self, wav_path, label):
         """Every mic's file of it, see recordings.get_recording_wavs"""
         return self._edit(recordings.move_recording, wav_path, label)
+
+    def rename_model(self, old, new):
+        name = self._edit_model(models.rename_model, old, new)
+        if old in self._model_details_cache:
+            self._model_details_cache[name] = self._model_details_cache.pop(old)
+        return name
+
+    def clone_model(self, source, new):
+        name = self._edit_model(models.clone_model, source, new)
+        if source in self._model_details_cache:
+            self._model_details_cache[name] = self._model_details_cache[source]
+        return name
+
+    def delete_model(self, name):
+        self._edit_model(models.delete_model, name)
+        self._model_details_cache.pop(name, None)
+
+    def _edit_model(self, op, *args):
+        with library_ops.user_facing_errors():
+            return op(*args)

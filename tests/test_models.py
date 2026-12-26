@@ -13,6 +13,7 @@ import joblib
 import numpy as np
 import torch
 from lib import models
+from lib.recordings import InvalidName
 from sklearn.ensemble import RandomForestClassifier
 from lib.audio_model import AudioModel
 
@@ -190,6 +191,95 @@ class TestGetNewestFirstKey(ModelsFolder):
         trained_at = {"b": (day + 9, "mtime"), "a": (day + 5, "mtime"), "c": (day + 1, "checkpoint")}
         self.assertEqual(sorted(trained_at, key=lambda name: models.get_newest_first_key(name, trained_at[name])),
                          ["c", "a", "b"])
+
+
+class ManageModels(ModelsFolder):
+
+    FILES = [".pkl", ".pkl_1-BEST-weights.pth.tar", ".pkl_1-weights.pth.tar"]
+
+    def model(self, name):
+        for suffix in self.FILES:
+            self.touch(self.models_dir, name + suffix)
+
+    def assert_models(self, *names):
+        self.assertEqual(sorted(os.listdir(self.models_dir)),
+                         sorted(name + suffix for name in names for suffix in self.FILES))
+
+    def assert_refused(self, reason, func, *args):
+        before = sorted(os.listdir(self.models_dir))
+        with self.assertRaises(InvalidName) as caught:
+            func(*args)
+        self.assertEqual((caught.exception.reason, caught.exception.kind), (reason, "model"))
+        self.assertEqual(sorted(os.listdir(self.models_dir)), before)
+
+
+class TestRenameModel(ManageModels):
+
+    def test_pkl_and_checkpoints(self):
+        self.model("a")
+        self.model("ab")
+        self.assertEqual(models.rename_model("a", " b "), "b")
+        self.assert_models("ab", "b")
+
+    def test_case_only(self):
+        self.model("pops")
+        models.rename_model("pops", "Pops")
+        self.assert_models("Pops")
+
+    def test_taken(self):
+        self.model("a")
+        self.model("b")
+        self.assert_refused(InvalidName.EXISTS, models.rename_model, "a", "b")
+
+    def test_taken_by_leftover_checkpoint(self):
+        self.model("a")
+        self.touch(self.models_dir, "b.pkl_1-weights.pth.tar")
+        self.assert_refused(InvalidName.EXISTS, models.rename_model, "a", "b")
+
+    def test_bad_name(self):
+        self.model("a")
+        self.assert_refused(InvalidName.EMPTY, models.rename_model, "a", " ")
+        self.assert_refused(InvalidName.ILLEGAL_CHARACTER, models.rename_model, "a", "../b")
+        self.assert_refused(InvalidName.STARTS_WITH_DOT, models.rename_model, "a", ".b")
+
+    def test_gone(self):
+        self.assert_refused(InvalidName.MISSING, models.rename_model, "a", "b")
+
+    def test_locked_checkpoint_puts_the_rest_back(self):
+        self.model("a")
+        rename = os.rename
+
+        def locked(path, new_path):
+            if path.endswith("a.pkl_1-weights.pth.tar"):
+                raise PermissionError(13, "locked", path)
+            rename(path, new_path)
+        with mock.patch.object(models.os, "rename", locked), self.assertRaises(PermissionError):
+            models.rename_model("a", "b")
+        self.assert_models("a")
+
+
+class TestCloneModel(ManageModels):
+
+    def test_pkl_and_checkpoints(self):
+        self.model("a")
+        self.assertEqual(models.clone_model("a", "b"), "b")
+        self.assert_models("a", "b")
+
+    def test_taken(self):
+        self.model("a")
+        self.assert_refused(InvalidName.EXISTS, models.clone_model, "a", "a")
+
+
+class TestDeleteModel(ManageModels):
+
+    def test_only_its_files(self):
+        self.model("a")
+        self.model("ab")
+        models.delete_model("a")
+        self.assert_models("ab")
+
+    def test_gone(self):
+        self.assert_refused(InvalidName.MISSING, models.delete_model, "a")
 
 
 if __name__ == "__main__":

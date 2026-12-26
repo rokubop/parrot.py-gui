@@ -78,16 +78,21 @@ class InvalidName(Exception):
 # thresholds files are label_key=value lines
 _ILLEGAL_NAME_CHARACTERS = re.compile(r'[<>:"/\\|?*=\x00-\x1f]')
 
-def clean_name(name: str) -> str:
-    """A sound's name, e.g. "  pop " -> "pop". No leading dot: get_labels skips
-    those. No trailing one: Windows drops it, so "pop." is the folder "pop"."""
+def clean_file_name(name: str, kind: str) -> str:
+    """No leading dot: get_labels and get_model_names skip those"""
     cleaned = (name or "").strip()
     if not cleaned:
-        raise InvalidName(InvalidName.EMPTY, SOUND)
+        raise InvalidName(InvalidName.EMPTY, kind)
     if _ILLEGAL_NAME_CHARACTERS.search(cleaned):
-        raise InvalidName(InvalidName.ILLEGAL_CHARACTER, SOUND, cleaned)
+        raise InvalidName(InvalidName.ILLEGAL_CHARACTER, kind, cleaned)
     if cleaned.startswith("."):
-        raise InvalidName(InvalidName.STARTS_WITH_DOT, SOUND, cleaned)
+        raise InvalidName(InvalidName.STARTS_WITH_DOT, kind, cleaned)
+    return cleaned
+
+def clean_name(name: str) -> str:
+    """A sound's name, e.g. "  pop " -> "pop". No trailing dot: Windows drops
+    it, so "pop." is the folder "pop"."""
+    cleaned = clean_file_name(name, SOUND)
     if cleaned.endswith("."):
         raise InvalidName(InvalidName.ENDS_WITH_DOT, SOUND, cleaned)
     # The name is the event text in its srts. Parsing splits events on "---",
