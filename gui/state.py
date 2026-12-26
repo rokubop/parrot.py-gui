@@ -24,6 +24,7 @@ class AppState(QObject):
     model retrained while the app is open shows after a restart."""
     recordings_changed = pyqtSignal()
     audio_devices_changed = pyqtSignal()
+    audio_rescan_starting = pyqtSignal()   # close any open mic
 
     def __init__(self, parent=None):
         super().__init__(parent)

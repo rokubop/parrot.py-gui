@@ -1,9 +1,9 @@
 """Audio button in the toolbar: where the microphone and playback are
-picked. The record screen also shows the microphone, before the first stretch.
+picked. The record screen has the microphone and Rescan too, before recording.
 
 Relists on every open. Only Rescan sees hardware plugged in since launch.
 """
-from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtCore import QPoint, Qt, pyqtSignal
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (QApplication, QComboBox, QFormLayout, QFrame,
                              QHBoxLayout, QLabel, QPushButton, QToolButton)
@@ -71,6 +71,40 @@ class DeviceCombo(QComboBox):
             self._own_change = False
 
 
+class RescanButton(QPushButton):
+
+    rescanned = pyqtSignal()
+
+    def __init__(self, app_state, parent=None):
+        super().__init__(" Rescan devices", parent)   # space after the icon
+        self.app_state = app_state
+        self.setIcon(icons.restart())
+        self.setToolTip("Find devices plugged in, or a new system default, since "
+                        "Parrot.py started")
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.clicked.connect(self._rescan)
+
+    def _rescan(self):
+        """Blocks the UI ~340 ms on Windows, so repaint the button first."""
+        # Disabling drops focus; give it back only if Tab put it there
+        had_focus = self.hasFocus()
+        self.setText(" Rescanning...")
+        self.setEnabled(False)
+        self.repaint()
+        QApplication.setOverrideCursor(QCursor(Qt.CursorShape.BusyCursor))
+        try:
+            self.app_state.audio_rescan_starting.emit()
+            audio_devices.rescan()
+        finally:
+            QApplication.restoreOverrideCursor()
+            self.setText(" Rescan devices")
+            self.setEnabled(True)
+        self.rescanned.emit()
+        self.app_state.audio_devices_changed.emit()
+        if had_focus:
+            self.setFocus()
+
+
 class AudioPanel(QFrame):
     """The dropdown. A Popup window: a click outside or Esc closes it."""
 
@@ -93,13 +127,8 @@ class AudioPanel(QFrame):
         form.addRow("", self.mic_lock_note)
         self.output_combo = DeviceCombo(audio_devices.output, "Output", app_state)
         form.addRow("Output", self.output_combo)
-        self.rescan_btn = QPushButton(" Rescan devices")   # space after the icon
-        self.rescan_btn.setIcon(icons.restart())
-        self.rescan_btn.setToolTip(
-            "Find devices plugged in, or a new system default, since "
-            "Parrot.py started")
-        self.rescan_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.rescan_btn.clicked.connect(self._on_rescan_clicked)
+        self.rescan_btn = RescanButton(app_state)
+        self.rescan_btn.rescanned.connect(self._on_rescanned)
         rescan_row = QHBoxLayout()
         rescan_row.addWidget(self.rescan_btn)
         rescan_row.addStretch()
@@ -150,25 +179,9 @@ class AudioPanel(QFrame):
         self.rescan_btn.setEnabled(not locked)
         self.mic_lock_note.setVisible(locked)
 
-    def _on_rescan_clicked(self):
-        """Blocks the UI ~340 ms on Windows, so repaint the button first."""
-        # Disabling drops focus; give it back only if Tab put it there
-        had_focus = self.rescan_btn.hasFocus()
-        self.rescan_btn.setText(" Rescanning...")
-        self.rescan_btn.setEnabled(False)
-        self.rescan_btn.repaint()
-        QApplication.setOverrideCursor(QCursor(Qt.CursorShape.BusyCursor))
-        try:
-            audio_devices.rescan()
-        finally:
-            QApplication.restoreOverrideCursor()
-            self.rescan_btn.setText(" Rescan devices")
-            self.rescan_btn.setEnabled(True)
+    def _on_rescanned(self):
         self._fill()
         self._place()
-        self.app_state.audio_devices_changed.emit()
-        if had_focus:
-            self.rescan_btn.setFocus()
 
 
 class AudioMenu(QToolButton):

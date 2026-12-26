@@ -3,19 +3,23 @@ import time
 import numpy as np
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
-    QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton,
+    QComboBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton,
     QSizePolicy, QVBoxLayout, QWidget, QWIDGETSIZE_MAX
 )
 from config.config import MS_PER_FRAME
 from gui import components, icons, keys, theme
 from gui.formatters import duration_text
 from gui.services import audio_devices, library_ops
-from gui.widgets.audio_menu import DeviceCombo
+from gui.widgets.audio_graph import GRAPH_DISPLAY_SPECTROGRAM, GRAPH_DISPLAY_WAVEFORM
+from gui.widgets.audio_menu import DeviceCombo, RescanButton
 from gui.widgets.confirm_dialog import confirm_destructive
+from gui.widgets.level_meter import LevelMeter
 from gui.widgets.recording_card import RecordingCard
+from gui.widgets.view_options import ViewOptions
 from gui.widgets.waveform import WaveformWidget
 from gui.workers.append_worker import AppendWorker
 from gui.workers.audio_worker import AudioWorker
+from gui.workers.mic_stream import MicStream, preload_detection
 from lib import recordings
 from lib.print_status import get_quantity_rating, QUANTITIES
 from lib.srt import get_label_ranges_in_srt
@@ -39,7 +43,8 @@ IDLE, RECORDING, REVIEW = "idle", "recording", "review"
 STATES = {
     IDLE:      ("Record", "#c0463f", "● Ready",     None,      (90, 230, 150)),
     RECORDING: ("Pause",  None,      "● Recording", "#e0534f", (224, 83, 79)),
-    REVIEW:    ("Resume", "#2f7d48", "● Paused",    "#e0b020", (224, 176, 32)),
+    # Red like Record: it records. Green is Finish
+    REVIEW:    ("Resume", "#c0463f", "● Paused",    "#e0b020", (224, 176, 32)),
 }
 
 
@@ -55,11 +60,11 @@ def _filled_button_style(fill):
 
 
 def _toward_next(quantity, percent):
-    """The " (40% → Good)" after a rating, nothing once it is Excellent."""
+    """The "40% → Good" line under a rating, nothing once it is Excellent."""
     names = list(QUANTITIES.values())
     if quantity == QUANTITIES["excellent"]:
         return ""
-    return f" ({round(percent)}% → {names[names.index(quantity) + 1]})"
+    return f"\n{round(percent)}% → {names[names.index(quantity) + 1]}"
 
 
 class RecordingView(QWidget):
@@ -69,7 +74,8 @@ class RecordingView(QWidget):
     sound from its first stretch on, so leaving any time keeps it.
 
     ┌ header ──────────────────────────────────────────────────────────────┐
-    │ back_btn  title  state_label                              mic_combo  │
+    │ back_btn  title                                         state_label  │
+    ├ mic_row before recording, view_options while paused ─────────────────┤
     ├──────────────────────────────────────────────────────┬───────────────┤
     │ waveform while recording, recording_card while paused│ status_panel  │
     │                                                      │               │
@@ -90,10 +96,15 @@ class RecordingView(QWidget):
     MIC_WORDS_MS = 700
     MIC_SLOW_MS = 5000
 
+    METER_TICK_MS = 50
+    METER_FALL_DB = 3.0     # per tick, so a pop stays long enough to see
+
     def __init__(self, app_state, parent=None):
         super().__init__(parent)
         self.app_state = app_state
         self.worker = None
+        self._mic = None                # open while the view is
+        self._mic_error = None
         self._append_worker = None
         self._label = None
         self._open = False              # between start_for and leaving
@@ -108,9 +119,11 @@ class RecordingView(QWidget):
         self._sound_count = 0
         self._live_sound_count = 0
         self._was_detected = False
-        # Loudest frame since the panel drew. One frame per redraw mostly
-        # lands in the silence between short sounds
-        self._peak_dbfs = None
+        self._meter_dbfs = None
+        self._mic_wait_is_long = False
+        self._graph_display = GRAPH_DISPLAY_WAVEFORM
+        self._normalized = False
+        self._regions_visible = True
         self._last_status_draw = 0.0
 
         self._mic_words_timer = QTimer(self)
@@ -119,9 +132,16 @@ class RecordingView(QWidget):
         self._mic_slow_timer = QTimer(self)
         self._mic_slow_timer.setSingleShot(True)
         self._mic_slow_timer.timeout.connect(self._on_mic_slow)
+        self._meter_timer = QTimer(self)
+        self._meter_timer.setInterval(self.METER_TICK_MS)
+        self._meter_timer.timeout.connect(self._on_meter_tick)
         # A new Output, or a Rescan, stops the card's playback
         app_state.audio_devices_changed.connect(self._stop_playback)
+        app_state.audio_devices_changed.connect(self._on_devices_changed)
+        app_state.audio_rescan_starting.connect(self._mic_close)
         self._setup_ui()
+        # Once shown, so the import doesn't slow the first paint
+        QTimer.singleShot(0, preload_detection)
 
     def start_for(self, label):
         self._label = label
@@ -129,8 +149,8 @@ class RecordingView(QWidget):
         # Short, or a long name sets the window's minimum width
         short = label if len(label) <= 30 else label[:29] + "…"
         self.title.setText(f"Record:  {short}")
-        self.mic_combo.fill()
         self._reset()
+        self._mic_open()
         self.record_btn.setFocus()
 
     def _setup_ui(self):
@@ -146,20 +166,21 @@ class RecordingView(QWidget):
         self.title = QLabel("")
         self.title.setStyleSheet(components.heading_style("title"))
         header.addWidget(self.title)
+        header.addStretch()
+        # Else Back reads as "and lose it"
+        self.saved_label = QLabel("✓ Saved")
+        self.saved_label.setStyleSheet(f"color: {theme.colors()['ok']};")
+        self.saved_label.setToolTip("Back and Finish both keep the recording")
+        header.addWidget(self.saved_label)
         header.addSpacing(12)
         self.state_label = QLabel("")
         header.addWidget(self.state_label)
-        header.addStretch()
-        mic_caption = QLabel("Microphone")
-        mic_caption.setStyleSheet(f"color: {theme.colors()['text_dim']};")
-        header.addWidget(mic_caption)
-        self.mic_combo = DeviceCombo(audio_devices.mic, "Microphone", self.app_state)
-        # Else a long device name sets the window's minimum width
-        self.mic_combo.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.mic_combo.setMinimumContentsLength(32)
-        header.addWidget(self.mic_combo)
         root.addLayout(header)
+        root.addWidget(self._mic_row_build())
+        self.view_options = ViewOptions()
+        self.view_options.setAccessibleName("View options")
+        self._add_view_options()
+        root.addWidget(self.view_options, 0, Qt.AlignmentFlag.AlignRight)
 
         center = QHBoxLayout()
         left = QVBoxLayout()
@@ -193,11 +214,61 @@ class RecordingView(QWidget):
         controls.addSpacing(16)
         self.finish_btn = QPushButton("Finish")
         self.finish_btn.setObjectName("primaryAction")
+        self.finish_btn.setStyleSheet(components.primary_button_style())
+        self.finish_btn.setIcon(icons.check(theme.colors()["accent_text"]))
         self.finish_btn.setMinimumWidth(130)
         self.finish_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.finish_btn.clicked.connect(self.finish)
         controls.addWidget(self.finish_btn)
         root.addLayout(controls)
+
+    def _mic_row_build(self):
+        """A wrong or muted mic shows here before the recording, not after."""
+        self.mic_row = QWidget()
+        grid = QGridLayout(self.mic_row)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(12)
+        self.mic_combo = DeviceCombo(audio_devices.mic, "Microphone", self.app_state)
+        # Else a long device name sets the window's minimum width
+        self.mic_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.mic_combo.setMinimumContentsLength(44)
+        self.rescan_btn = RescanButton(self.app_state)
+        self.level_meter = LevelMeter()
+        self.meter_value = QLabel("")
+        level_caption = QLabel("Mic level")
+        level_caption.setStyleSheet(f"color: {theme.colors()['text_dim']};")
+        grid.addWidget(QLabel("Microphone"), 0, 0)
+        grid.addWidget(self.mic_combo, 0, 1)
+        grid.addWidget(self.rescan_btn, 0, 2, Qt.AlignmentFlag.AlignLeft)
+        grid.addWidget(level_caption, 1, 0)
+        grid.addWidget(self.level_meter, 1, 1)
+        grid.addWidget(self.meter_value, 1, 2)
+        grid.setColumnStretch(2, 1)
+        return self.mic_row
+
+    def _add_view_options(self):
+        self.view_options.add_choice(
+            [("Waveform", GRAPH_DISPLAY_WAVEFORM),
+             ("Spectrogram", GRAPH_DISPLAY_SPECTROGRAM)],
+            lambda: self._graph_display, self._set_graph_display)
+        self.view_options.add_toggle(
+            "Normalize", lambda: self._normalized, self._toggle_normalized,
+            enabled=lambda: self._graph_display == GRAPH_DISPLAY_WAVEFORM)
+        self.view_options.add_toggle(
+            "Detection", lambda: self._regions_visible, self._toggle_regions_visible)
+
+    def _set_graph_display(self, graph_display):
+        self._graph_display = graph_display
+        self._recording_card.set_graph_display(graph_display)
+
+    def _toggle_normalized(self):
+        self._normalized = not self._normalized
+        self._recording_card.set_normalized(self._normalized)
+
+    def _toggle_regions_visible(self):
+        self._regions_visible = not self._regions_visible
+        self._recording_card.set_regions_visible(self._regions_visible)
 
     def _status_panel_build(self):
         group = QGroupBox("Live status")
@@ -209,10 +280,8 @@ class RecordingView(QWidget):
         self.detected_value = QLabel("")
         self.sounds_value = QLabel("")
         self.quantity_value = QLabel("")
-        # "Not enough (16% → Sufficient)" outgrows the panel
-        self.quantity_value.setWordWrap(True)
         for caption, value in (("Recorded", self.recorded_value),
-                               ("Level (dBFS)", self.level_value),
+                               ("Level", self.level_value),
                                ("Detected sound", self.detected_value),
                                ("Sounds", self.sounds_value),
                                ("Data quantity", self.quantity_value)):
@@ -220,14 +289,16 @@ class RecordingView(QWidget):
             caption_label.setStyleSheet(f"color: {t['text_dim']};")
             value.setStyleSheet(f"color: {t['text_bright']}; font-weight: bold;")
             form.addRow(caption_label, value)
-        group.setMaximumWidth(280)
+        group.setMaximumWidth(320)
         return group
 
     def _focus_record_before_hiding(self):
-        """Before the card or Start over hides: else Qt hands focus to the
-        next widget, the Home tab or Finish, and Space leaves the view."""
+        """Before the focused control hides or is disabled: else Qt hands focus
+        to the next widget, e.g. the Home tab, and Space leaves the view."""
         focus = self.window().focusWidget()
-        if focus is self.start_over_btn or self.card_panel.isAncestorOf(focus):
+        if focus in (self.start_over_btn, self.finish_btn) or any(
+                part.isAncestorOf(focus)
+                for part in (self.card_panel, self.mic_row, self.view_options)):
             self.record_btn.setFocus()
 
     def _reset(self):
@@ -255,6 +326,67 @@ class RecordingView(QWidget):
             audio_devices.lock_mic(locked)
             self.app_state.audio_devices_changed.emit()
 
+    def _mic_open(self):
+        self._mic_close()
+        self._mic_error = None
+        if audio_devices.mic.index is None:
+            self._level_show("No microphone")
+            return
+        self._level_show("Waiting for mic…")
+        self._mic = MicStream(audio_devices.mic.index, self)
+        self._mic.failed.connect(self._on_mic_failed)
+        self._mic.start()
+        self._meter_timer.start()
+
+    def _mic_close(self):
+        self._meter_timer.stop()
+        self._meter_dbfs = None
+        self.level_meter.set_level(None)
+        if self._mic is not None:
+            self._mic.close()
+            self._mic.deleteLater()
+            self._mic = None
+
+    def _on_devices_changed(self):
+        """Another mic picked, or a Rescan closed this one."""
+        open_index = self._mic.device_index if self._mic is not None else None
+        if self._open and self.worker is None and open_index != audio_devices.mic.index:
+            self.hint.setText("")
+            self._mic_open()
+
+    def _on_mic_failed(self, message):
+        """Record tries it again."""
+        if self.sender() is not self._mic:
+            # Queued before another mic was picked
+            return
+        self._meter_timer.stop()
+        self._level_show("Not available")
+        if self._recording_wav is not None:
+            message += " Finish to pick another mic."
+        self._mic_error = message
+        if self.worker is None:
+            self.hint.setText(message)
+        else:
+            self._pause()
+
+    def _level_show(self, text):
+        self.meter_value.setText(text)
+        if self._state == RECORDING:
+            self.level_value.setText(text)
+
+    def _on_meter_tick(self):
+        peak = self._mic.take_peak()
+        if self._mic.lost():
+            self._meter_dbfs = None
+            self._level_show("Not available")
+        elif peak is not None:
+            fallen = peak if self._meter_dbfs is None else self._meter_dbfs - self.METER_FALL_DB
+            self._meter_dbfs = max(peak, fallen)
+            # A muted or digital-silent input reads as no level at all
+            self._level_show("No signal, muted?" if self._meter_dbfs <= -100
+                             else f"{round(self._meter_dbfs)} dBFS")
+        self.level_meter.set_level(self._meter_dbfs)
+
     def _set_state(self, state):
         self._state = state
         recording = state == RECORDING
@@ -264,8 +396,10 @@ class RecordingView(QWidget):
         text, fill, indicator, colour, trace = STATES[state]
         icon = icons.pause() if recording else icons.record(colour="#ffffff")
         if waiting:
-            # No fill: says "not live yet" without claiming a fault
-            text, icon, indicator, colour = "Starting…", icons.record(), "● Waiting for mic", None
+            indicator, colour = "● Starting…", None
+            if self._mic_wait_is_long:
+                # Nothing is kept yet, so Pause here would be a cancel
+                text, icon, indicator = "Cancel", icons.stop(), "● Waiting for mic"
         self.record_btn.setText(" " + text)
         self.record_btn.setIcon(icon)
         self.record_btn.setStyleSheet(_filled_button_style(fill) if fill else "")
@@ -273,18 +407,21 @@ class RecordingView(QWidget):
         self.state_label.setStyleSheet(
             f"color: {colour or theme.colors()['text_dim']}; font-weight: bold;")
         self.waveform.set_trace_color(trace)
-        self.finish_btn.setStyleSheet(components.primary_button_style() if has_recording else "")
-        self.finish_btn.setIcon(icons.check(theme.colors()["accent_text"] if has_recording else None))
-        self.finish_btn.setToolTip("The recording is already saved to the sound" if has_recording
-                                   else "Leave without recording")
+        # Leaving mid-recording would be a stop and an exit in one click
+        self.finish_btn.setVisible(has_recording)
+        self.finish_btn.setEnabled(not recording)
+        self.finish_btn.setToolTip("Pause first" if recording
+                                   else "The recording is already saved to the sound")
+        self.saved_label.setVisible(state == REVIEW)
+        self.mic_row.setVisible(state == IDLE)
+        if state == IDLE:
+            self.mic_combo.fill()
+        self.view_options.setVisible(state == REVIEW)
 
         self.waveform.setVisible(state != REVIEW)
         self.card_panel.setVisible(state == REVIEW)
         self.start_over_btn.setVisible(has_recording)
         self.start_over_btn.setEnabled(state == REVIEW)
-        self.mic_combo.setEnabled(not audio_devices.mic_locked)
-        self.mic_combo.setToolTip(self.mic_combo.currentText()
-                                  + ("\nLocked for this recording" if audio_devices.mic_locked else ""))
         self.keybindings_changed.emit()
 
     def _set_busy(self, busy, text=""):
@@ -329,8 +466,7 @@ class RecordingView(QWidget):
             self._start_stretch()
 
     def _start_stretch(self):
-        mic_index = audio_devices.mic.index
-        if mic_index is None:
+        if audio_devices.mic.index is None:
             self.hint.setText("No microphone found. Plug one in, then Rescan in the Audio menu.")
             return
         self._mic_lock(True)
@@ -339,17 +475,18 @@ class RecordingView(QWidget):
         self._seed_waveform()
         self._live_sound_count = 0
         self._was_detected = False
-        self._peak_dbfs = None
-        self.worker = AudioWorker(self._label, mic_index,
+        if self._mic is None or self._mic.lost():
+            self._mic_open()
+        self.worker = AudioWorker(self._label, self._mic,
                                   self.app_state.get_label_duration_ms(self._label), self)
         self.worker.frame_recorded.connect(self.waveform.append_live_data)
         self.worker.frame_recorded.connect(self._count_sound)
-        self.worker.frame_level.connect(self._on_frame_level)
         self.worker.status_updated.connect(self._on_status)
         self.worker.stream_ready.connect(self._on_stream_ready)
         self.worker.recording_finished.connect(self._on_stretch_saved)
         self.worker.failed.connect(self._on_failed)
         self._stream_live = False
+        self._mic_wait_is_long = False
         self._set_state(RECORDING)
         self.waveform.show_veil()
         self.hint.setText("")
@@ -380,6 +517,8 @@ class RecordingView(QWidget):
         self.hint.setText("Recording… Space (or Pause) to stop and review.")
 
     def _on_mic_words(self):
+        self._mic_wait_is_long = True
+        self._set_state(RECORDING)
         self.waveform.show_message("Waiting for mic…")
         self.hint.setText("Waiting for mic…")
 
@@ -404,7 +543,7 @@ class RecordingView(QWidget):
         self._worker_finish()
         if not os.path.isfile(wav_path):
             # Stopped before the mic delivered: the worker removed the empty files
-            self._after_stretch("Nothing recorded.")
+            self._after_stretch(self._mic_error or "Nothing recorded.")
         elif self._recording_wav is None:
             self._recording_wav = wav_path
             self._after_stretch()
@@ -425,12 +564,10 @@ class RecordingView(QWidget):
         self._after_stretch()
 
     def _on_failed(self, message):
-        """The mic would not open, so nothing was recorded."""
+        """Nothing was recorded."""
         self._worker_finish()
         self._stop_wait_timers()
         self.waveform.clear_message()
-        if self._recording_wav is not None:
-            message += " Finish to pick another mic."
         self._after_stretch(message)
 
     def _after_stretch(self, message=None):
@@ -468,6 +605,9 @@ class RecordingView(QWidget):
                          if r["wav_path"] == self._recording_wav), None)
         name = os.path.splitext(os.path.basename(self._recording_wav))[0]
         self._recording_card = RecordingCard(name, self._label, self._recording_wav, srt_path)
+        self._recording_card.set_graph_display(self._graph_display)
+        self._recording_card.set_normalized(self._normalized)
+        self._recording_card.set_regions_visible(self._regions_visible)
         # Start over deletes it here
         self._recording_card.menu_btn.setVisible(False)
         self._recording_card.playback_failed.connect(
@@ -536,19 +676,12 @@ class RecordingView(QWidget):
             self.sounds_value.setText(str(self._sound_count + self._live_sound_count))
         self._was_detected = detected
 
-    def _on_frame_level(self, dbfs):
-        self._peak_dbfs = dbfs if self._peak_dbfs is None else max(self._peak_dbfs, dbfs)
-
     def _on_status(self, state):
         now = time.monotonic()
         if now - self._last_status_draw < self.STATUS_REDRAW_SECONDS:
             return
         self._last_status_draw = now
         self.recorded_value.setText(duration_text(self._recorded_seconds + state.ms_recorded / 1000.0))
-        peak, self._peak_dbfs = self._peak_dbfs, None
-        if peak is not None:
-            # A muted or digital-silent input reads as no level at all
-            self.level_value.setText("weak / muted?" if peak <= -100 else str(round(peak)))
         label = state.labels[0]
         self.detected_value.setText(
             duration_text((self._detected_ms + label.ms_detected) / 1000.0))
@@ -578,6 +711,7 @@ class RecordingView(QWidget):
         self._open = False
         self._leave_when_saved = False
         self._recording_card_drop()
+        self._mic_close()
         self._mic_lock(False)
         self.done.emit(self._label)
 
@@ -593,5 +727,6 @@ class RecordingView(QWidget):
                     recordings.append_recording(self._recording_wav, stretch_wav, self._label)
                 except Exception:
                     pass
+        self._mic_close()
         if self._append_worker is not None:
             self._append_worker.wait()

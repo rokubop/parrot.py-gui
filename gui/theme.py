@@ -20,6 +20,8 @@ DARK = {
     "text_bright": "#ffffff",
     "accent": "#41d97f",
     "accent_text": "#0c1f14",
+    "ok": "#41d97f",
+    "warn": "#d3a45c",
     "border": "#5b6372",
     "control_border": "#8a929e",
     "button": "#4c5462",
@@ -108,6 +110,11 @@ _STYLESHEET = Template("""
     QComboBox:focus { border: 2px solid $focus; padding: 4px 7px; }
     QComboBox:disabled { color: $disabled_text; border-color: $border; }
     QComboBox QAbstractItemView { background-color: $base; selection-background-color: $accent; }
+    QGroupBox {
+        font-weight: bold; border: 1px solid $border; border-radius: $radius;
+        margin-top: 12px; padding: 16px 12px 12px 12px;
+    }
+    QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; color: $text_dim; }
     QTreeWidget {
         border: 1px solid $border; border-radius: $radius;
         background-color: $base;

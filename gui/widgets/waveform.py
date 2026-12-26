@@ -6,6 +6,7 @@ from PyQt6.QtGui import QColor
 
 from config.config import RATE
 from gui import theme
+from lib.wav import INT16_FULL_SCALE
 
 
 class WaveformWidget(QWidget):
@@ -27,7 +28,8 @@ class WaveformWidget(QWidget):
         self.plot_widget = pg.PlotWidget(background=theme.colors()["plot_bg"])
         # a plot keeps Tab for itself, so Tab could never leave it
         self.plot_widget.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self.plot_widget.setLabel('left', 'Amplitude')
+        # Samples stay int16, the axis reads -1 to 1 like a card's
+        self.plot_widget.getAxis('left').setScale(1 / INT16_FULL_SCALE)
         self.plot_widget.setLabel('bottom', 'Time', units='s')
         self.plot_widget.showGrid(x=True, y=True, alpha=theme.colors()["grid_alpha"])
         layout.addWidget(self.plot_widget, 0, 0)
@@ -43,12 +45,6 @@ class WaveformWidget(QWidget):
         self._detection_brush = QColor(*t["detect_brush"])
         self._detection_pen = pg.mkPen(QColor(*t["detect_pen"]))
         self._detection_regions = []
-
-        self.provisional = pg.TextItem(color=QColor(*t["detect_pen"]), anchor=(0, 0))
-        self.provisional.setText("provisional, re-detected when you pause")
-        self.provisional.setZValue(25)
-        self.provisional.setVisible(False)
-        self.plot_widget.addItem(self.provisional)
 
         self.plot_item = self.plot_widget.plot(pen=pg.mkPen(color=t["wave"], width=1))
 
@@ -151,9 +147,6 @@ class WaveformWidget(QWidget):
             self._detection_regions[i].setVisible(True)
         for region in self._detection_regions[len(runs):]:
             region.setVisible(False)
-        self.provisional.setVisible(bool(runs))
-        if runs:
-            self.provisional.setPos(self._vb.viewRange()[0][0], self.LIVE_Y_RANGE)
 
     def set_trace_color(self, color):
         """Says recording, paused or idle."""
@@ -194,6 +187,5 @@ class WaveformWidget(QWidget):
         self.plot_item.setData([], [])
         for region in self._detection_regions:
             region.setVisible(False)
-        self.provisional.setVisible(False)
         self.plot_widget.setYRange(-self.LIVE_Y_RANGE, self.LIVE_Y_RANGE, padding=0)
         self.plot_widget.setXRange(0, self.LIVE_WINDOW_SECONDS, padding=0)

@@ -103,6 +103,16 @@ def restart():
     return _button_icon(_draw_restart)
 
 
+def _draw_stop(painter, colour):
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(colour)
+    painter.drawRoundedRect(QRectF(0.24, 0.24, 0.52, 0.52), 0.06, 0.06)
+
+
+def stop():
+    return _button_icon(_draw_stop)
+
+
 def _draw_dots(painter, colour):
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(colour)
