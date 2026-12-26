@@ -30,6 +30,9 @@ _EXTRAS_TIP = ("Record from these at the same time as the microphone above, "
                "Listening uses only the microphone above.")
 
 
+_SYSTEM_DEFAULT_ENTRY = -1
+
+
 def _combo(accessible_name):
     combo = QComboBox()
     combo.setAccessibleName(accessible_name)
@@ -87,7 +90,8 @@ class MicPicker(QWidget):
         self.rescan_btn = QPushButton(" Rescan devices")   # gap, as " Play"
         self.rescan_btn.setIcon(icons.restart())
         self.rescan_btn.setToolTip(
-            "Find devices plugged in since Parrot.py started")
+            "Find devices plugged in, or a new system default, since "
+            "Parrot.py started")
         self.rescan_btn.clicked.connect(self._rescan)
         # Like every button here: Tab reaches it, a click doesn't focus it.
         self.rescan_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -157,7 +161,7 @@ class MicPicker(QWidget):
             self._own_change = False
 
     def populate(self, max_list_height=None):
-        mics = audio_devices.devices("max_input_channels")
+        mics = audio_devices.input_devices()
         _fill(self.mic_combo, mics, audio_devices.input_index)
         self._fill_extras(mics, max_list_height)
         # Rescan takes PortAudio down and back up: undefined with a mic open.
@@ -230,8 +234,7 @@ class MicPicker(QWidget):
             return
         audio_devices.set_input(device)
         # The new main mic leaves the list below; the old one joins it.
-        self._fill_extras(audio_devices.devices("max_input_channels"),
-                          self.extras.height())
+        self._fill_extras(audio_devices.input_devices(), self.extras.height())
         self._sync_extras_toggle()
         self.resized.emit()
         self._saved()
@@ -347,15 +350,22 @@ class AudioPanel(QFrame):
     def _populate(self, max_list_height=None):
         locked = audio_devices.mics_locked
         self.mics.populate(max_list_height)
-        _fill(self.out_combo, audio_devices.devices("max_output_channels"),
-              audio_devices.output_index)
+        default_name = audio_devices.device_name(audio_devices.system_default_index())
+        default_entry = (_SYSTEM_DEFAULT_ENTRY, f"System default ({default_name})"
+                         if default_name else "System default")
+        _fill(self.out_combo, [default_entry, *audio_devices.output_devices()],
+              _SYSTEM_DEFAULT_ENTRY if audio_devices.following_system_default()
+              else audio_devices.output_index)
         self.lock_note.setVisible(locked)
 
     def _on_output(self, _index):
         device = self.out_combo.currentData()
         if device is None:
             return
-        audio_devices.set_output(device)
+        if device == _SYSTEM_DEFAULT_ENTRY:
+            audio_devices.follow_system_default()
+        else:
+            audio_devices.set_output(device)
         self.app_state.audio_devices_changed.emit()
 
     def _on_rescanned(self):
@@ -376,6 +386,7 @@ class AudioMenu(QToolButton):
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setAccessibleName("Audio devices")
+        self.setAccessibleDescription("Opens the microphone and playback panel")
         self.panel = AudioPanel(app_state, self)
         self.clicked.connect(lambda: self.panel.open_below(self))
         app_state.audio_devices_changed.connect(self.refresh)
@@ -387,7 +398,7 @@ class AudioMenu(QToolButton):
         mics = [audio_devices.input_name(i) for i in (primary, *extras)]
         lines = ["Microphone: " + mics[0]]
         lines += ["Additional: " + name for name in mics[1:]]
-        lines.append("Playback: " + audio_devices.output_name())
+        lines.append("Playback: " + (audio_devices.output_name() or "none"))
         if audio_devices.mics_locked:
             lines.append("Microphones locked until this recording session is finished")
         self.setToolTip("\n".join(lines))
