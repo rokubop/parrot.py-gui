@@ -4,7 +4,7 @@ from PyQt6.QtWidgets import (
     QHeaderView, QSplitter, QScrollArea, QFrame, QPushButton,
     QMenu, QInputDialog, QMessageBox
 )
-from PyQt6.QtCore import Qt, QEvent
+from PyQt6.QtCore import Qt, QEvent, pyqtSignal
 from PyQt6.QtGui import QColor
 from gui.widgets.recording_card import RecordingCard
 from gui.widgets.view_options import ViewOptions
@@ -59,7 +59,7 @@ class SoundsPage(QWidget):
     │ Sound  Data  Detect.││ sound_title                                     menu_btn │
     │ pop    Good  1m 04s ││ sound_stats                                              │
     │ ss     Good   51.0s ││ sound_quantity                                           │
-    │                     ││                                             view_options │
+    │                     ││ add_recording_btn                           view_options │
     │                     │├ cards_scroll ────────────────────────────────────────────┤
     │                     ││ ┌ cards_container ─────────────────────────────────────┐ │
     │                     ││ │ ┌ RecordingCard ───────────────────────────────────┐ │ │
@@ -73,6 +73,8 @@ class SoundsPage(QWidget):
     │ new_sound_btn       ││ └──────────────────────────────────────────────────────┘ │
     └─────────────────────┘└──────────────────────────────────────────────────────────┘
     """
+
+    record_requested = pyqtSignal(str)   # the sound to add a recording to
 
     def __init__(self, app_state, parent=None):
         super().__init__(parent)
@@ -95,9 +97,9 @@ class SoundsPage(QWidget):
         self._sound_list_populate()
         self.app_state.recordings_changed.connect(self._sound_list_populate)
         # Rescan stops playback under a playing card
-        self.app_state.audio_devices_changed.connect(self._cards_stop)
+        self.app_state.audio_devices_changed.connect(self.stop_playback)
 
-    def _cards_stop(self):
+    def stop_playback(self):
         for card in self._cards:
             card.stop()
 
@@ -169,6 +171,7 @@ class SoundsPage(QWidget):
         t = theme.colors()
         self.left_title.setStyleSheet(components.heading_style("card"))
         self.sound_title.setStyleSheet(components.heading_style("title"))
+        self.add_recording_btn.setStyleSheet(components.primary_button_style())
         self.sound_stats.setStyleSheet(f"color: {t['text_dim']};")
         self.sound_quantity.setStyleSheet(f"color: {t['text_dim']}; margin-top: 2px;")
         self.sound_header.setStyleSheet(
@@ -204,6 +207,12 @@ class SoundsPage(QWidget):
 
         actions = QHBoxLayout()
         actions.setContentsMargins(0, 10, 0, 0)
+        self.add_recording_btn = QPushButton("+ Add recording")
+        self.add_recording_btn.setObjectName("primaryAction")
+        self.add_recording_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.add_recording_btn.clicked.connect(
+            lambda: self.record_requested.emit(self._current_label()))
+        actions.addWidget(self.add_recording_btn)
         actions.addStretch()
         self.view_options = ViewOptions()
         self.view_options.setAccessibleName("View options")
@@ -384,6 +393,10 @@ class SoundsPage(QWidget):
             return
         self.sound_title.setText(label)
         self.menu_btn.setAccessibleName(f"Actions for {label}")
+        # Short, or a long name pushes View off the header
+        short = label if len(label) <= 18 else label[:17] + "…"
+        self.add_recording_btn.setText(f"+ Add recording to “{short}”")
+        self.add_recording_btn.setAccessibleName(f"Add recording to {label}")
         count = len(recordings)
         recorded_s = sum(wav_duration(r["wav_path"]) for r in recordings)
         detected_ms = self.app_state.get_label_duration_ms(label)
@@ -533,7 +546,7 @@ class SoundsPage(QWidget):
         item = self.sound_list.currentItem()
         return item.data(SOUND_COLUMN, Qt.ItemDataRole.UserRole) if item else None
 
-    def _select_label_by_name(self, name):
+    def select_sound(self, name):
         for i in range(self.sound_list.topLevelItemCount()):
             item = self.sound_list.topLevelItem(i)
             if item.data(SOUND_COLUMN, Qt.ItemDataRole.UserRole) == name:
@@ -566,7 +579,7 @@ class SoundsPage(QWidget):
         except library_ops.LibraryOpError as exc:
             QMessageBox.warning(self, "Couldn't create sound", str(exc))
             return
-        self._select_label_by_name(label)
+        self.select_sound(label)
 
     def _on_rename_sound(self):
         label = self._current_label()
@@ -580,7 +593,7 @@ class SoundsPage(QWidget):
         except library_ops.LibraryOpError as exc:
             QMessageBox.warning(self, "Rename failed", str(exc))
             return
-        self._select_label_by_name(new_label)
+        self.select_sound(new_label)
 
     def _on_clone_sound(self):
         label = self._current_label()
@@ -595,7 +608,7 @@ class SoundsPage(QWidget):
         except library_ops.LibraryOpError as exc:
             QMessageBox.warning(self, "Clone failed", str(exc))
             return
-        self._select_label_by_name(new_label)
+        self.select_sound(new_label)
 
     def _on_open_sound_folder(self):
         label = self._current_label()
