@@ -1,10 +1,9 @@
 import html
-import os
 import threading
 from datetime import datetime
 from PyQt6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QLabel, QTreeWidget, QTreeWidgetItem,
-    QHeaderView, QSplitter, QFrame, QPushButton, QMessageBox, QApplication
+    QHeaderView, QSplitter, QFrame, QInputDialog, QMenu, QMessageBox, QApplication
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QColor
@@ -12,6 +11,8 @@ from config.config import BACKGROUND_LABEL, CLASSIFIER_FOLDER
 from gui.services import library_ops
 from gui import components, theme
 from gui.formatters import trained_when, file_size_text, percent_span
+from gui.widgets.confirm_dialog import confirm_destructive
+from lib import models
 
 MODEL_COLUMN, TRAINED_COLUMN, SOUNDS_COLUMN, NETS_COLUMN = 0, 1, 2, 3
 SOUND_COLUMN, ACCURACY_COLUMN, NOTE_COLUMN = 0, 1, 2
@@ -20,7 +21,7 @@ SOUND_COLUMN, ACCURACY_COLUMN, NOTE_COLUMN = 0, 1, 2
 class ModelsPage(QWidget):
     """
     ┌ model_list ──────────────────────┐┌ model_header ───────────────────────────────────┐
-    │                                  ││ model_title                                     │
+    │                                  ││ model_title                            menu_btn │
     │                                  ││ model_stats                                     │
     │                                  │├ details ────────────────────────────────────────┤
     │                                  ││ ┌ sound_tree ────────────────┐┌ facts ─────────┐│
@@ -64,6 +65,8 @@ class ModelsPage(QWidget):
         for column in (TRAINED_COLUMN, SOUNDS_COLUMN, NETS_COLUMN):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         self.model_list.currentItemChanged.connect(self._on_model_selected)
+        self.model_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.model_list.customContextMenuRequested.connect(self._on_list_context_menu)
         left_layout.addWidget(self.model_list)
         self.setFocusProxy(self.model_list)
 
@@ -94,7 +97,6 @@ class ModelsPage(QWidget):
         self.model_header.setStyleSheet(
             f"QFrame#modelHeader {{ background-color: {t['toolbar']}; "
             f"border-bottom: 1px solid {t['border']}; }}")
-        self.open_folder_btn.setStyleSheet(components.ghost_button_style())
 
     def _model_header_build(self):
         header = QFrame()
@@ -106,21 +108,18 @@ class ModelsPage(QWidget):
 
         self.model_title = QLabel("")
         self.model_title.setTextFormat(Qt.TextFormat.PlainText)
-        v.addWidget(self.model_title)
+        # Else a long name sets the window's minimum width
+        self.model_title.setMinimumWidth(1)
+        title_row = QHBoxLayout()
+        title_row.addWidget(self.model_title)
+        title_row.addStretch()
+        self.menu_btn = components.more_button(
+            "Rename, clone, open folder, or delete this model", "Model actions",
+            self._fill_model_menu)
+        title_row.addWidget(self.menu_btn)
+        v.addLayout(title_row)
         self.model_stats = QLabel("")
         v.addWidget(self.model_stats)
-
-        actions = QHBoxLayout()
-        actions.setContentsMargins(0, 10, 0, 0)
-        self.open_folder_btn = QPushButton("Open models folder")
-        self.open_folder_btn.setObjectName("secondaryAction")
-        self.open_folder_btn.setFlat(True)
-        self.open_folder_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.open_folder_btn.setToolTip(os.path.normpath(os.path.abspath(CLASSIFIER_FOLDER)))
-        self.open_folder_btn.clicked.connect(self._on_open_models_folder)
-        actions.addWidget(self.open_folder_btn)
-        actions.addStretch()
-        v.addLayout(actions)
         return header
 
     def _details_build(self):
@@ -256,6 +255,7 @@ class ModelsPage(QWidget):
         if name is None:
             return
         self.model_title.setText(name)
+        self.menu_btn.setAccessibleName(f"Actions for {name}")
         details = self.app_state.get_model_details_if_read(name)
         if details is None:
             self.model_stats.setText("Reading…")
@@ -324,6 +324,77 @@ class ModelsPage(QWidget):
             item.setForeground(NOTE_COLUMN, QColor(t["text_dim"]))
             self.sound_tree.addTopLevelItem(item)
         self.sound_tree.setSortingEnabled(True)
+
+    # ---- actions -------------------------------------------------------
+
+    def _on_list_context_menu(self, pos):
+        item = self.model_list.itemAt(pos)
+        if item is None:
+            return
+        self.model_list.setCurrentItem(item)
+        menu = QMenu(self)
+        self._fill_model_menu(menu)
+        menu.exec(self.model_list.viewport().mapToGlobal(pos))
+        menu.deleteLater()
+
+    def _fill_model_menu(self, menu):
+        menu.addAction("Rename…", self._on_rename)
+        menu.addAction("Clone…", self._on_clone)
+        menu.addAction("Open models folder", self._on_open_models_folder)
+        menu.addSeparator()
+        menu.addAction("Delete model", self._on_delete)
+
+    def _model_edit(self, failed_title, edit, *args):
+        """The edit's result, None if it failed."""
+        # Windows can't rename or delete a file being read
+        self.reader.stop()
+        try:
+            return edit(*args)
+        except library_ops.LibraryOpError as exc:
+            QMessageBox.warning(self, failed_title, str(exc))
+            return None
+        finally:
+            self._model_list_refresh()
+            self._reader_start(list(self._items))
+
+    def _on_rename(self):
+        name = self._current_model_name()
+        if not name:
+            return
+        new, ok = QInputDialog.getText(self, "Rename model", "New name:", text=name)
+        if ok:
+            self._select_model(self._model_edit("Rename failed", self.app_state.rename_model, name, new))
+
+    def _on_clone(self):
+        name = self._current_model_name()
+        if not name:
+            return
+        new, ok = QInputDialog.getText(self, "Clone model", "Name for the copy:", text=f"{name}_copy")
+        if ok:
+            self._select_model(self._model_edit("Clone failed", self.app_state.clone_model, name, new))
+
+    def _on_delete(self):
+        name = self._current_model_name()
+        if not name:
+            return
+        checkpoints = len(models.get_model_files(name)) - 1
+        body = (f"This permanently deletes {name}.pkl"
+                + ("." if checkpoints < 1 else
+                   " and its checkpoint file." if checkpoints == 1 else
+                   f" and its {checkpoints} checkpoint files."))
+        if not confirm_destructive(self, title=f"Delete model “{name}”?", body=body,
+                                   confirm_text=name, confirm_label="Delete model"):
+            return
+        row = self.model_list.currentIndex().row()
+        self._model_edit("Delete failed", self.app_state.delete_model, name)
+        if name not in self._items and self._items:
+            # The model now in its row
+            self.model_list.setCurrentItem(
+                self.model_list.topLevelItem(min(row, len(self._items) - 1)))
+
+    def _select_model(self, name):
+        if name in self._items:
+            self.model_list.setCurrentItem(self._items[name])
 
     def _on_open_models_folder(self):
         try:
@@ -396,7 +467,7 @@ class ModelDetailsReader(QThread):
         self._pending = []
         self._lock = threading.Lock()
         self.finished.connect(self._on_finished)
-        QApplication.instance().aboutToQuit.connect(self._stop)
+        QApplication.instance().aboutToQuit.connect(self.stop)
 
     def read(self, names):
         with self._lock:
@@ -428,7 +499,7 @@ class ModelDetailsReader(QThread):
         else:
             self.all_read.emit()
 
-    def _stop(self):
+    def stop(self):
         """The read in progress finishes, the rest are dropped. A QThread
         deleted while running aborts the app."""
         with self._lock:

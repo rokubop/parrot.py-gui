@@ -1,9 +1,13 @@
 """Trained models: their files, checkpoints and when they were trained."""
 import os
 import re
+import shutil
 from typing import Dict, List, Optional, Tuple
 from config.config import CLASSIFIER_FOLDER, REPLAYS_FOLDER
+from lib.recordings import InvalidName, clean_file_name
 from lib.typing import Checkpoint, TrainedAt
+
+MODEL = "model"
 
 def get_model_path(name: str) -> str:
     return os.path.join(CLASSIFIER_FOLDER, name + ".pkl")
@@ -99,3 +103,54 @@ def get_newest_first_key(name: str, trained_at: TrainedAt) -> Tuple[float, str]:
     if source == "mtime":
         when -= when % 86400
     return (-when, name)
+
+def rename_model(old: str, new: str) -> str:
+    """Its pkl and checkpoints. Returns the name used"""
+    name = clean_file_name(new, MODEL)
+    _require_model(old)
+    if name == old:
+        return old
+    # A case-only rename finds itself on Windows and macOS
+    if name.lower() != old.lower() or not _is_same_model(old, name):
+        _require_free_model(name)
+    _put_files_under_name(old, name, os.rename, undo=lambda path, new_path: os.rename(new_path, path))
+    return name
+
+def clone_model(source: str, new: str) -> str:
+    """Its pkl and checkpoints. Returns the name used"""
+    name = clean_file_name(new, MODEL)
+    _require_model(source)
+    _require_free_model(name)
+    _put_files_under_name(source, name, shutil.copy2, undo=lambda _path, new_path: os.remove(new_path))
+    return name
+
+def delete_model(name: str):
+    _require_model(name)
+    for path in get_model_files(name):
+        os.remove(path)
+
+def _is_same_model(name, other):
+    return (os.path.isfile(get_model_path(other))
+            and os.path.samefile(get_model_path(name), get_model_path(other)))
+
+def _require_model(name):
+    if not os.path.isfile(get_model_path(name)):
+        raise InvalidName(InvalidName.MISSING, MODEL, name)
+
+def _require_free_model(name):
+    """Leftover checkpoints count: they would join the new model as its nets"""
+    if get_model_files(name):
+        raise InvalidName(InvalidName.EXISTS, MODEL, name)
+
+def _put_files_under_name(old, new, file_op, undo):
+    """All of them or none: a pkl apart from its checkpoints loses its details"""
+    done = []
+    try:
+        for path in get_model_files(old):
+            new_path = os.path.join(CLASSIFIER_FOLDER, new + os.path.basename(path)[len(old):])
+            file_op(path, new_path)
+            done.append((path, new_path))
+    except OSError:
+        for path, new_path in reversed(done):
+            undo(path, new_path)
+        raise
