@@ -96,6 +96,8 @@ class MainWindow(QMainWindow):
 
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        # Else the theme's QWidget rule paints it the window colour
+        spacer.setStyleSheet("background: transparent;")
         toolbar.addWidget(spacer)
         # Only place devices are picked.
         self.audio_menu = AudioMenu(self.app_state)
